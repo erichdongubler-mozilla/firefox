@@ -343,10 +343,27 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,call,builtin,textureSampleLevel",
-                    TestGroupSplit::single(
-                        "sampled_3d_coords,lodClamp",
-                        &["stage"],
-                        DivideInto::TestsInSameFile,
+                    TestGroupSplit::multiple(
+                        [
+                            "sampled_2d_coords",
+                            "sampled_3d_coords",
+                            "sampled_array_3d_coords",
+                        ]
+                        .map(|test| {
+                            let (params, divide_into): (&'static [_], _) = match test {
+                                "depth_3d_coords" => (&["stage"], DivideInto::TestsInSameFile),
+                                _ => (
+                                    &["stage", "format"],
+                                    DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                                ),
+                            };
+                            (test, TestSplit::new(params, divide_into))
+                        })
+                        .into_iter()
+                        .chain([(
+                            "sampled_3d_coords,lodClamp",
+                            TestSplit::new(&["stage"], DivideInto::TestsInSameFile),
+                        )]),
                     ),
                 ),
             ]
