@@ -318,6 +318,36 @@ fn run(args: CliArgs) -> miette::Result<()> {
                     },
                 ),
                 (
+                    "webgpu:shader,execution,expression,call,builtin,textureSample:sampled_3d_coords",
+                    Config {
+                        new_sibling_basename: "textureSample__sampled_3d_coords",
+                        split_by: SplitBy::first_param(
+                            "format",
+                            SplitParamsTo::SeparateTestsInSameFile,
+                        ),
+                    },
+                ),
+                (
+                    "webgpu:shader,execution,expression,call,builtin,textureSample:sampled_array_2d_coords",
+                    Config {
+                        new_sibling_basename: "textureSample__sampled_array_2d_coords",
+                        split_by: SplitBy::first_param(
+                            "format",
+                            SplitParamsTo::SeparateTestsInSameFile,
+                        ),
+                    },
+                ),
+                (
+                    "webgpu:shader,execution,expression,call,builtin,textureSample:sampled_array_3d_coords",
+                    Config {
+                        new_sibling_basename: "textureSample__sampled_array_3d_coords",
+                        split_by: SplitBy::first_param(
+                            "format",
+                            SplitParamsTo::SeparateTestsInSameFile,
+                        ),
+                    },
+                ),
+                (
                     "webgpu:shader,execution,expression,call,builtin,textureSampleBias:arrayed_3d_coords",
                     Config {
                         new_sibling_basename: "textureSampleBias__arrayed_3d_coords",
