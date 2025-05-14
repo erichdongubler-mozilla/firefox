@@ -286,16 +286,28 @@ fn run(args: CliArgs) -> miette::Result<()> {
 
         let test_split_config = {
             use test_split::*;
-            [(
-                "webgpu:api,operation,command_buffer,image_copy:mip_levels",
-                Config {
-                    new_sibling_basename: "image_copy__mip_levels",
-                    split_by: SplitBy::first_param(
-                        "initMethod",
-                        SplitParamsTo::SeparateTestsInSameFile,
-                    ),
-                },
-            )]
+            [
+                (
+                    "webgpu:api,operation,command_buffer,image_copy:mip_levels",
+                    Config {
+                        new_sibling_basename: "image_copy__mip_levels",
+                        split_by: SplitBy::first_param(
+                            "initMethod",
+                            SplitParamsTo::SeparateTestsInSameFile,
+                        ),
+                    },
+                ),
+                (
+                    "webgpu:shader,execution,expression,call,builtin,textureGatherCompare:array_2d_coords",
+                    Config {
+                        new_sibling_basename: "textureGatherCompare__array_2d_coords",
+                        split_by: SplitBy::first_param(
+                            "stage",
+                            SplitParamsTo::SeparateTestsInSameFile,
+                        ),
+                    },
+                ),
+            ]
         };
 
         let mut tests_to_split = test_split_config
