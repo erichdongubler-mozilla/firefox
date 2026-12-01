@@ -418,10 +418,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,call,builtin,mix",
-                    TestGroupSplit::multiple([(
-                        "abstract_float_matching",
-                        TestSplit::new(&[], DivideInto::TestsInSameFile),
-                    )]),
+                    TestGroupSplit::multiple([
+                        (
+                            "abstract_float_matching",
+                            TestSplit::new(&[], DivideInto::TestsInSameFile),
+                        ),
+                        (
+                            "f16_matching",
+                            TestSplit::new(&[], DivideInto::TestsInSameFile),
+                        ),
+                    ]),
                 ),
             ]
         };
