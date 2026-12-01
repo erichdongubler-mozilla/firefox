@@ -287,13 +287,25 @@ fn run(args: CliArgs) -> miette::Result<()> {
 
         let test_split_config = {
             use test_split::*;
-            [(
-                "webgpu:api,operation,command_buffer,image_copy",
-                TestGroupSplit::multiple([(
-                    "mip_levels",
-                    TestSplit::new(&["initMethod"], DivideInto::TestsInSameFile),
-                )]),
-            )]
+            [
+                (
+                    "webgpu:api,operation,command_buffer,copyTextureToTexture",
+                    TestGroupSplit::multiple([(
+                        "color_textures,non_compressed,array",
+                        TestSplit::new(
+                            &["srcFormat"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                        ),
+                    )]),
+                ),
+                (
+                    "webgpu:api,operation,command_buffer,image_copy",
+                    TestGroupSplit::multiple([(
+                        "mip_levels",
+                        TestSplit::new(&["initMethod"], DivideInto::TestsInSameFile),
+                    )]),
+                ),
+            ]
         };
 
         let mut tests_to_split = test_split_config.into_iter().collect::<BTreeMap<_, _>>();
