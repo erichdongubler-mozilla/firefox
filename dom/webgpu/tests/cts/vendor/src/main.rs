@@ -350,6 +350,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     )]),
                 ),
+                (
+                    "webgpu:api,validation,state,device_lost,destroy",
+                    TestGroupSplit::multiple([(
+                        "createTexture,2d,uncompressed_format",
+                        TestSplit::new(&["format"], DivideInto::TestsInSameFile),
+                    )]),
+                ),
             ]
         };
 
