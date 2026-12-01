@@ -557,6 +557,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                             "multisampled",
                             TestSplit::new(&[], DivideInto::TestsInSameFile),
                         ),
+                        (
+                            "sampled_3d",
+                            TestSplit::new(
+                                &["stage"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
+                        ),
                     ]),
                 ),
             ]
