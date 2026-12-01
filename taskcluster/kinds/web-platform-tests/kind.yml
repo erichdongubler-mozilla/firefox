@@ -607,6 +607,7 @@ tasks:
         chunks:
             by-test-platform:
                 linux2204.*-64.*: 20
+                linux2404.*-64.*/debug.*: 13
                 macosx.*: 25
                 windows.*-64.*/opt.*: 17
                 windows.*-64.*/debug.*: 22
