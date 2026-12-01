@@ -545,13 +545,19 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,call,builtin,textureLoad",
-                    TestGroupSplit::multiple([(
-                        "arrayed",
-                        TestSplit::new(
-                            &["stage", "format"],
-                            DivideInto::TestsInSeparateFiles { by_first_params: 2 },
+                    TestGroupSplit::multiple([
+                        (
+                            "arrayed",
+                            TestSplit::new(
+                                &["stage", "format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 2 },
+                            ),
                         ),
-                    )]),
+                        (
+                            "multisampled",
+                            TestSplit::new(&[], DivideInto::TestsInSameFile),
+                        ),
+                    ]),
                 ),
             ]
         };
