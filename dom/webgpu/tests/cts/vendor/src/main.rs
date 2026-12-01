@@ -699,6 +699,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                                 DivideInto::TestsInSeparateFiles { by_first_params: 1 },
                             ),
                         ),
+                        (
+                            "sampled_3d_coords,lodClamp",
+                            TestSplit::new(
+                                &["stage", "format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 2 },
+                            ),
+                        ),
                     ]),
                 ),
             ]
