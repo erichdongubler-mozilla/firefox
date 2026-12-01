@@ -782,6 +782,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     )]),
                 ),
+                (
+                    "webgpu:web_platform,copyToTexture,image",
+                    TestGroupSplit::multiple([(
+                        "from_image",
+                        TestSplit::new(
+                            &["srcDoFlipYDuringCopy", "dstColorFormat"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 2 },
+                        ),
+                    )]),
+                ),
             ]
         };
 
