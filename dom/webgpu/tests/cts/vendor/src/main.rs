@@ -457,6 +457,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     ]),
                 ),
+                (
+                    "webgpu:shader,execution,expression,call,builtin,refract",
+                    TestGroupSplit::multiple([(
+                        "abstract_float_vec2",
+                        TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
+                    )]),
+                ),
             ]
         };
 
