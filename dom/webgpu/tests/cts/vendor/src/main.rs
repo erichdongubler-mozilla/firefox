@@ -403,10 +403,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,call,builtin,faceForward",
-                    TestGroupSplit::multiple([(
-                        "abstract_float_vec2",
-                        TestSplit::new(&[], DivideInto::TestsInSameFile),
-                    )]),
+                    TestGroupSplit::multiple([
+                        (
+                            "abstract_float_vec2",
+                            TestSplit::new(&[], DivideInto::TestsInSameFile),
+                        ),
+                        ("f16_vec2", TestSplit::new(&[], DivideInto::TestsInSameFile)),
+                    ]),
                 ),
             ]
         };
