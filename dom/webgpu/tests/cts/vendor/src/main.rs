@@ -389,6 +389,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     ]),
                 ),
+                (
+                    "webgpu:shader,execution,expression,call,builtin,distance",
+                    TestGroupSplit::multiple([(
+                        "f16",
+                        TestSplit::new(&[], DivideInto::TestsInSameFile),
+                    )]),
+                ),
             ]
         };
 
