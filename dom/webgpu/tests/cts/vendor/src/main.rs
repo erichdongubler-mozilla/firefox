@@ -792,6 +792,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     )]),
                 ),
+                (
+                    "webgpu:web_platform,worker,worker",
+                    TestGroupSplit::multiple([(
+                        "service_worker",
+                        TestSplit::new(&[], DivideInto::TestsInSameFile),
+                    )]),
+                ),
             ]
         };
 
