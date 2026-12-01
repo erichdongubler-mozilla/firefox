@@ -376,6 +376,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     ]),
                 ),
+                (
+                    "webgpu:shader,execution,expression,binary,f32_matrix_matrix_multiplication",
+                    TestGroupSplit::multiple([(
+                        "matrix_matrix",
+                        TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
+                    )]),
+                ),
             ]
         };
 
