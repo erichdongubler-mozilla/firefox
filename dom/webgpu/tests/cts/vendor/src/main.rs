@@ -409,6 +409,7 @@ fn run(args: CliArgs) -> miette::Result<()> {
                             TestSplit::new(&[], DivideInto::TestsInSameFile),
                         ),
                         ("f16_vec2", TestSplit::new(&[], DivideInto::TestsInSameFile)),
+                        ("f16_vec3", TestSplit::new(&[], DivideInto::TestsInSameFile)),
                     ]),
                 ),
             ]
