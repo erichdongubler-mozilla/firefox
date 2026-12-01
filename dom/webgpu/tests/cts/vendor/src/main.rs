@@ -722,6 +722,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     ]),
                 ),
+                (
+                    "webgpu:shader,execution,zero_init",
+                    TestGroupSplit::multiple([(
+                        "compute,zero_init",
+                        TestSplit::new(
+                            &["addressSpace", "workgroupSize"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 2 },
+                        ),
+                    )]),
+                ),
             ]
         };
 
