@@ -564,6 +564,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                                 DivideInto::TestsInSeparateFiles { by_first_params: 1 },
                             ),
                         ),
+                        (
+                            "storage_textures_2d_array",
+                            TestSplit::new(
+                                &["stage", "format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
+                        ),
                     ]),
                 ),
             ]
