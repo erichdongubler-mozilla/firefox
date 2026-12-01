@@ -320,6 +320,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     ]),
                 ),
+                (
+                    "webgpu:api,operation,compute,basic",
+                    TestGroupSplit::multiple([(
+                        "large_dispatch",
+                        TestSplit::new(
+                            &["dispatchSize"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                        ),
+                    )]),
+                ),
             ]
         };
 
