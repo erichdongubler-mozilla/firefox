@@ -772,6 +772,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     )]),
                 ),
+                (
+                    "webgpu:web_platform,copyToTexture,canvas",
+                    TestGroupSplit::multiple([(
+                        "copy_contents_from_gl_context_canvas",
+                        TestSplit::new(
+                            &["canvasType"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                        ),
+                    )]),
+                ),
             ]
         };
 
