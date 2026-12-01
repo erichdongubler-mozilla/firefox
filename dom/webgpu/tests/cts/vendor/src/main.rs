@@ -680,13 +680,19 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,call,builtin,textureSampleLevel",
-                    TestGroupSplit::multiple([(
-                        "depth_3d_coords",
-                        TestSplit::new(
-                            &["stage", "format"],
-                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                    TestGroupSplit::multiple([
+                        (
+                            "depth_3d_coords",
+                            TestSplit::new(
+                                &["stage", "format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
                         ),
-                    )]),
+                        (
+                            "sampled_2d_coords",
+                            TestSplit::new(&["stage"], DivideInto::TestsInSameFile),
+                        ),
+                    ]),
                 ),
             ]
         };
