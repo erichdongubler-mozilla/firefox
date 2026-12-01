@@ -494,6 +494,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     ]),
                 ),
+                (
+                    "webgpu:shader,execution,expression,call,builtin,textureGather",
+                    TestGroupSplit::multiple([(
+                        "sampled_2d_coords",
+                        TestSplit::new(&["stage"], DivideInto::TestsInSameFile),
+                    )]),
+                ),
             ]
         };
 
