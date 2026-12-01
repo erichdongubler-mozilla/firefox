@@ -340,6 +340,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     )]),
                 ),
+                (
+                    "webgpu:api,operation,texture_view,texture_component_swizzle",
+                    TestGroupSplit::multiple([(
+                        "read_swizzle",
+                        TestSplit::new(
+                            &["format"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                        ),
+                    )]),
+                ),
             ]
         };
 
