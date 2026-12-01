@@ -598,13 +598,22 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,call,builtin,textureSampleBias",
-                    TestGroupSplit::multiple([(
-                        "arrayed_3d_coords",
-                        TestSplit::new(
-                            &["format"],
-                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                    TestGroupSplit::multiple([
+                        (
+                            "arrayed_3d_coords",
+                            TestSplit::new(
+                                &["format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
                         ),
-                    )]),
+                        (
+                            "sampled_3d_coords",
+                            TestSplit::new(
+                                &["format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
+                        ),
+                    ]),
                 ),
             ]
         };
