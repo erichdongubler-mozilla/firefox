@@ -734,19 +734,33 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:web_platform,copyToTexture,ImageBitmap",
-                    TestGroupSplit::multiple([(
-                        "from_ImageData",
-                        TestSplit::new(
-                            &[
-                                "alpha",
-                                "orientation",
-                                "colorSpaceConversion",
-                                "srcFlipYInCopy",
-                                "dstFormat",
-                            ],
-                            DivideInto::TestsInSeparateFiles { by_first_params: 5 },
+                    TestGroupSplit::multiple([
+                        (
+                            "from_ImageData",
+                            TestSplit::new(
+                                &[
+                                    "alpha",
+                                    "orientation",
+                                    "colorSpaceConversion",
+                                    "srcFlipYInCopy",
+                                    "dstFormat",
+                                ],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 5 },
+                            ),
                         ),
-                    )]),
+                        (
+                            "from_canvas",
+                            TestSplit::new(
+                                &[
+                                    "orientation",
+                                    "colorSpaceConversion",
+                                    "srcFlipYInCopy",
+                                    "dstFormat",
+                                ],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 4 },
+                            ),
+                        ),
+                    ]),
                 ),
             ]
         };
