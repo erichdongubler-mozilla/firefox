@@ -309,10 +309,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:api,operation,command_buffer,image_copy",
-                    TestGroupSplit::multiple([(
-                        "mip_levels",
-                        TestSplit::new(&["initMethod"], DivideInto::TestsInSameFile),
-                    )]),
+                    TestGroupSplit::multiple([
+                        (
+                            "mip_levels",
+                            TestSplit::new(&["initMethod"], DivideInto::TestsInSameFile),
+                        ),
+                        (
+                            "origins_and_extents",
+                            TestSplit::new(&["initMethod"], DivideInto::TestsInSameFile),
+                        ),
+                    ]),
                 ),
             ]
         };
