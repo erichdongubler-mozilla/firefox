@@ -587,6 +587,13 @@ fn run(args: CliArgs) -> miette::Result<()> {
                             "sampled_array_2d_coords",
                             TestSplit::new(&["format"], DivideInto::TestsInSameFile),
                         ),
+                        (
+                            "sampled_array_3d_coords",
+                            TestSplit::new(
+                                &["format"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
+                        ),
                     ]),
                 ),
             ]
