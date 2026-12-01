@@ -290,13 +290,22 @@ fn run(args: CliArgs) -> miette::Result<()> {
             [
                 (
                     "webgpu:api,operation,command_buffer,copyTextureToTexture",
-                    TestGroupSplit::multiple([(
-                        "color_textures,non_compressed,array",
-                        TestSplit::new(
-                            &["srcFormat"],
-                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                    TestGroupSplit::multiple([
+                        (
+                            "color_textures,non_compressed,array",
+                            TestSplit::new(
+                                &["srcFormat"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
                         ),
-                    )]),
+                        (
+                            "color_textures,non_compressed,non_array",
+                            TestSplit::new(
+                                &["srcFormat"],
+                                DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                            ),
+                        ),
+                    ]),
                 ),
                 (
                     "webgpu:api,operation,command_buffer,image_copy",
