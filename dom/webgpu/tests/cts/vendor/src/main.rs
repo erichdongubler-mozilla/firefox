@@ -484,6 +484,10 @@ fn run(args: CliArgs) -> miette::Result<()> {
                             "f32_vec2",
                             TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
                         ),
+                        (
+                            "f32_vec3",
+                            TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
+                        ),
                     ]),
                 ),
             ]
