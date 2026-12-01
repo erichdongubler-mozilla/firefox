@@ -330,6 +330,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                         ),
                     )]),
                 ),
+                (
+                    "webgpu:api,operation,rendering,3d_texture_slices",
+                    TestGroupSplit::multiple([(
+                        "multiple_color_attachments,same_mip_level",
+                        TestSplit::new(
+                            &["format"],
+                            DivideInto::TestsInSeparateFiles { by_first_params: 1 },
+                        ),
+                    )]),
+                ),
             ]
         };
 
