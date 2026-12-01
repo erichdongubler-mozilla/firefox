@@ -365,10 +365,16 @@ fn run(args: CliArgs) -> miette::Result<()> {
                 ),
                 (
                     "webgpu:shader,execution,expression,binary,f16_matrix_matrix_multiplication",
-                    TestGroupSplit::multiple([(
-                        "matrix_matrix",
-                        TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
-                    )]),
+                    TestGroupSplit::multiple([
+                        (
+                            "matrix_matrix",
+                            TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
+                        ),
+                        (
+                            "matrix_matrix_compound",
+                            TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
+                        ),
+                    ]),
                 ),
             ]
         };
