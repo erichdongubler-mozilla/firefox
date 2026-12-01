@@ -468,6 +468,10 @@ fn run(args: CliArgs) -> miette::Result<()> {
                             "abstract_float_vec4",
                             TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
                         ),
+                        (
+                            "f16_vec2",
+                            TestSplit::new(&["inputSource"], DivideInto::TestsInSameFile),
+                        ),
                     ]),
                 ),
             ]
