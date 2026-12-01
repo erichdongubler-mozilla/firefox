@@ -439,6 +439,10 @@ fn run(args: CliArgs) -> miette::Result<()> {
                             "f16_nonmatching_vec4",
                             TestSplit::new(&[], DivideInto::TestsInSameFile),
                         ),
+                        (
+                            "f32_matching",
+                            TestSplit::new(&[], DivideInto::TestsInSameFile),
+                        ),
                     ]),
                 ),
             ]
