@@ -565,34 +565,6 @@ tasks:
                 .*windows.*: win11-64-25h2-webgpu
                 default: default
 
-    web-platform-tests-webgpu-long:
-        description: "Web platform WebGPU test run (long tests)"
-        suite: web-platform-tests
-        treeherder-symbol: W(webgpu-long)
-        virtualization: virtual-with-gpu
-        tier: 2
-        chunks: 2
-        max-run-time: 5400  # 90m
-        variants: []  # We don't need sw or nofis testing.
-        run-on-projects:
-            by-test-platform:
-                android.*: []  # https://bugzilla.mozilla.org/show_bug.cgi?id=1836811
-                default: ['trunk']
-        mozharness:
-            chunked: true
-            extra-options:
-                - --test-type=testharness
-                - --default-exclude
-                - --tag=webgpu-long
-                - --skip-implementation-status=backlog
-                - --skip-implementation-status=not-implementing
-                - --timeout-multiplier=5.0
-                - --skip-upstream-tests-extraction
-        worker-type:
-            by-test-platform:
-                .*windows.*: win11-64-25h2-webgpu
-                default: default
-
     web-platform-tests-webgpu-backlog:
         description: "Web platform WebGPU test run (backlog)"
         suite: web-platform-tests
@@ -644,11 +616,17 @@ tasks:
         treeherder-symbol: W(webgpu-backlog-long)
         virtualization: virtual-with-gpu
         tier: 3
-        chunks:
-            by-test-platform:
-                macosx.*: 5
-                windows.*-64.*: 6
-                default: 4
+        chunks: 2
+        # Taskgraph can't see the `webgpu-long` tags in test metadata, so it would
+        # otherwise hand every WebGPU directory to these chunks. Keep this in sync
+        # with the directories tagged `webgpu-long`.
+        test-manifests:
+            active:
+                - /_mozilla/webgpu/cts/webgpu/web_platform/copyToTexture/ImageData__from_ImageData__srcDoFlipYDuringCopy_false
+                - /_mozilla/webgpu/cts/webgpu/web_platform/copyToTexture/ImageData__from_ImageData__srcDoFlipYDuringCopy_true
+                - /_mozilla/webgpu/cts/webgpu/web_platform/copyToTexture/canvas__copy_contents_from_gl_context_canvas__canvasType_offscreen
+                - /_mozilla/webgpu/cts/webgpu/web_platform/copyToTexture/canvas__copy_contents_from_gl_context_canvas__canvasType_onscreen
+            skipped: []
         max-run-time: 5400  # 90m
         variants: []  # We don't need sw or nofis testing.
         run-on-projects: []  # Only run this manually, i.e., `mach try --preset webgpu`.
