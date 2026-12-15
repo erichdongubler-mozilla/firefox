@@ -179,7 +179,10 @@ MozFramebuffer::CreateForBackingWithSharedDepthAndStencil(
 
     const auto err = errorScope.GetError();
     if (err) {
-      MOZ_ASSERT(err == LOCAL_GL_OUT_OF_MEMORY);
+      // ANGLE rejects allocations over its `maxTextureBytes` limit with
+      // GL_INVALID_OPERATION rather than GL_OUT_OF_MEMORY.
+      MOZ_ASSERT(err == LOCAL_GL_OUT_OF_MEMORY ||
+                 err == LOCAL_GL_INVALID_OPERATION);
       return nullptr;
     }
   }
