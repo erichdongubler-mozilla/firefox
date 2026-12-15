@@ -333,6 +333,33 @@ enum ImageFormat {
     ImageFormatR8ui = 39,
     ImageFormatR64ui = 40,
     ImageFormatR64i = 41,
+    ImageFormatNV12QCOM = 4510,
+    ImageFormatNV12YQCOM = 4511,
+    ImageFormatNV12UVQCOM = 4512,
+    ImageFormatP010QCOM = 4513,
+    ImageFormatP010YQCOM = 4514,
+    ImageFormatP010UVQCOM = 4515,
+    ImageFormatTP10QCOM = 4516,
+    ImageFormatTP10YQCOM = 4517,
+    ImageFormatTP10UVQCOM = 4518,
+    ImageFormatUNORM_MIPI10QCOM = 4519,
+    ImageFormatUNORM_MIPI12QCOM = 4520,
+    ImageFormatUNSIGNED_MIPI10QCOM = 4521,
+    ImageFormatUNSIGNED_MIPI12QCOM = 4522,
+    ImageFormatCompressedRGBAQCOM = 4523,
+    ImageFormatCompressedRGBxQCOM = 4524,
+    ImageFormatCompressedNV12QCOM = 4525,
+    ImageFormatCompressedNV12YQCOM = 4526,
+    ImageFormatCompressedNV12UVQCOM = 4527,
+    ImageFormatCompressedP010QCOM = 4528,
+    ImageFormatCompressedP010YQCOM = 4529,
+    ImageFormatCompressedP010UVQCOM = 4530,
+    ImageFormatCompressedTP10QCOM = 4531,
+    ImageFormatCompressedTP10YQCOM = 4532,
+    ImageFormatCompressedTP10UVQCOM = 4533,
+    ImageFormatCompressedNV124RQCOM = 4534,
+    ImageFormatCompressedNV124RYQCOM = 4535,
+    ImageFormatCompressedNV124RUVQCOM = 4536,
     ImageFormatMax = 0x7fffffff,
 };
 
@@ -786,6 +813,7 @@ enum BuiltIn {
     BuiltInShaderIndexAMDX = 5073,
     BuiltInSamplerHeapEXT = 5122,
     BuiltInResourceHeapEXT = 5123,
+    BuiltInHitInstanceLevelAMDX = 5190,
     BuiltInViewportMaskNV = 5253,
     BuiltInSecondaryPositionNV = 5257,
     BuiltInSecondaryViewportMaskNV = 5258,
@@ -858,6 +886,7 @@ enum BuiltIn {
     BuiltInHitLSSRadiiNV = 5421,
     BuiltInClusterIDNV = 5436,
     BuiltInCullMaskKHR = 6021,
+    BuiltInDeviceBarrierExecutionValidINTEL = 6186,
     BuiltInDeviceBarrierValidINTEL = 6186,
     BuiltInMax = 0x7fffffff,
 };
@@ -1204,6 +1233,7 @@ enum Capability {
     CapabilityTextureBlockMatch2QCOM = 4498,
     CapabilityBFloat16MulAddQCOM = 4504,
     CapabilitySubgroupSizeQCOM = 4506,
+    CapabilityVectorImageOperationsQCOM = 4509,
     CapabilityMultipleWaitQueuesQCOM = 4539,
     CapabilityImageGatherLinearQCOM = 4543,
     CapabilityImageGatherExtendedModesQCOM = 4544,
@@ -1226,6 +1256,8 @@ enum Capability {
     CapabilityConstantDataKHR = 5146,
     CapabilityPoisonFreezeKHR = 5156,
     CapabilityWeakLinkageAMD = 5181,
+    CapabilityRayTracingMultiLevelAccelerationStructureAMDX = 5191,
+    CapabilityRayQueryMultiLevelAccelerationStructureAMDX = 5192,
     CapabilitySampleMaskOverrideCoverageNV = 5249,
     CapabilityGeometryShaderPassthroughNV = 5251,
     CapabilityShaderViewportIndexLayerEXT = 5254,
@@ -1417,7 +1449,12 @@ enum Capability {
     CapabilityGlobalVariableFPGADecorationsALTERA = 6189,
     CapabilityGlobalVariableFPGADecorationsINTEL = 6189,
     CapabilitySubgroupBitcastShuffleINTEL = 6207,
+    CapabilityFloat8MatrixMultiplyAccumulateINTEL = 6209,
+    CapabilityFloat4MatrixMultiplyAccumulateINTEL = 6210,
+    CapabilityFloatConversionsFToFINTEL = 6215,
+    CapabilityFloatConversionsFToSINTEL = 6216,
     CapabilitySubgroupBufferPrefetchINTEL = 6220,
+    CapabilityBFloat16ArithmeticEXT = 6226,
     CapabilitySubgroup2DBlockIOINTEL = 6228,
     CapabilitySubgroup2DBlockTransformINTEL = 6229,
     CapabilitySubgroup2DBlockTransposeINTEL = 6230,
@@ -1426,8 +1463,14 @@ enum Capability {
     CapabilityUntypedVariableLengthArrayINTEL = 6243,
     CapabilitySpecConditionalINTEL = 6245,
     CapabilityFunctionVariantsINTEL = 6246,
+    CapabilityAtomicBFloat16AddINTEL = 6255,
+    CapabilityAtomicBFloat16MinMaxINTEL = 6256,
     CapabilityPredicatedIOINTEL = 6257,
+    CapabilityAtomicInt16CompareExchangeINTEL = 6260,
+    CapabilityInt16AtomicsINTEL = 6261,
+    CapabilityAtomicBFloat16LoadStoreINTEL = 6262,
     CapabilityRoundedDivideSqrtINTEL = 6265,
+    CapabilityPauseINTEL = 6266,
     CapabilityGroupUniformArithmeticKHR = 6400,
     CapabilityTensorFloat32RoundingINTEL = 6425,
     CapabilityMaskedGatherScatterINTEL = 6427,
@@ -1690,6 +1733,12 @@ enum MatrixMultiplyAccumulateOperandsShift {
     MatrixMultiplyAccumulateOperandsMatrixBPackedFloat16INTELShift = 11,
     MatrixMultiplyAccumulateOperandsMatrixAPackedBFloat16INTELShift = 12,
     MatrixMultiplyAccumulateOperandsMatrixBPackedBFloat16INTELShift = 13,
+    MatrixMultiplyAccumulateOperandsMatrixAPackedFloat8E4M3INTELShift = 14,
+    MatrixMultiplyAccumulateOperandsMatrixBPackedFloat8E4M3INTELShift = 15,
+    MatrixMultiplyAccumulateOperandsMatrixAPackedFloat8E5M2INTELShift = 16,
+    MatrixMultiplyAccumulateOperandsMatrixBPackedFloat8E5M2INTELShift = 17,
+    MatrixMultiplyAccumulateOperandsMatrixAPackedFloat4E2M1INTELShift = 18,
+    MatrixMultiplyAccumulateOperandsMatrixBPackedFloat4E2M1INTELShift = 19,
     MatrixMultiplyAccumulateOperandsMax = 0x7fffffff,
 };
 
@@ -1709,6 +1758,12 @@ enum MatrixMultiplyAccumulateOperandsMask {
     MatrixMultiplyAccumulateOperandsMatrixBPackedFloat16INTELMask = 0x00000800,
     MatrixMultiplyAccumulateOperandsMatrixAPackedBFloat16INTELMask = 0x00001000,
     MatrixMultiplyAccumulateOperandsMatrixBPackedBFloat16INTELMask = 0x00002000,
+    MatrixMultiplyAccumulateOperandsMatrixAPackedFloat8E4M3INTELMask = 0x00004000,
+    MatrixMultiplyAccumulateOperandsMatrixBPackedFloat8E4M3INTELMask = 0x00008000,
+    MatrixMultiplyAccumulateOperandsMatrixAPackedFloat8E5M2INTELMask = 0x00010000,
+    MatrixMultiplyAccumulateOperandsMatrixBPackedFloat8E5M2INTELMask = 0x00020000,
+    MatrixMultiplyAccumulateOperandsMatrixAPackedFloat4E2M1INTELMask = 0x00040000,
+    MatrixMultiplyAccumulateOperandsMatrixBPackedFloat4E2M1INTELMask = 0x00080000,
 };
 
 enum RawAccessChainOperandsShift {
@@ -1768,6 +1823,14 @@ enum GatherModes {
     GatherModesGatherH2QCOM = 2,
     GatherModesGatherV2QCOM = 3,
     GatherModesMax = 0x7fffffff,
+};
+
+enum AccessShape {
+    AccessShapeAccessShape2x1QCOM = 0,
+    AccessShapeAccessShape3x1QCOM = 1,
+    AccessShapeAccessShape4x1QCOM = 2,
+    AccessShapeAccessShape2x2QCOM = 3,
+    AccessShapeMax = 0x7fffffff,
 };
 
 enum Op {
@@ -2191,6 +2254,8 @@ enum Op {
     OpImageBlockMatchGatherSSDQCOM = 4502,
     OpImageBlockMatchGatherSADQCOM = 4503,
     OpBFloat16MulAddQCOM = 4505,
+    OpImageVectorReadQCOM = 4537,
+    OpImageVectorWriteQCOM = 4538,
     OpCompositeConstructCoopMatQCOM = 4540,
     OpCompositeExtractCoopMatQCOM = 4541,
     OpExtractSubArrayQCOM = 4542,
@@ -2226,6 +2291,15 @@ enum Op {
     OpSpecConstantDataKHR = 5148,
     OpPoisonKHR = 5158,
     OpFreezeKHR = 5159,
+    OpGetInstanceCustomIndexAtLevelAMDX = 5193,
+    OpGetInstanceIdAtLevelAMDX = 5194,
+    OpGetObjectToWorldAtLevelAMDX = 5195,
+    OpGetWorldToObjectAtLevelAMDX = 5196,
+    OpRayQueryGetIntersectionInstanceLevelAMDX = 5197,
+    OpRayQueryGetIntersectionInstanceCustomIndexAtLevelAMDX = 5198,
+    OpRayQueryGetIntersectionInstanceIdAtLevelAMDX = 5199,
+    OpRayQueryGetIntersectionObjectToWorldAtLevelAMDX = 5200,
+    OpRayQueryGetIntersectionWorldToObjectAtLevelAMDX = 5201,
     OpHitObjectRecordHitMotionNV = 5249,
     OpHitObjectRecordHitWithIndexMotionNV = 5250,
     OpHitObjectRecordMissMotionNV = 5251,
@@ -2672,6 +2746,8 @@ enum Op {
     OpTypeTaskSequenceALTERA = 6199,
     OpTypeTaskSequenceINTEL = 6199,
     OpSubgroupBitcastShuffleINTEL = 6208,
+    OpStochasticRoundFToFINTEL = 6217,
+    OpClampStochasticRoundFToSINTEL = 6219,
     OpSubgroupBlockPrefetchINTEL = 6221,
     OpSubgroup2DBlockLoadINTEL = 6231,
     OpSubgroup2DBlockLoadTransformINTEL = 6232,
@@ -2690,6 +2766,7 @@ enum Op {
     OpConditionalCopyObjectINTEL = 6254,
     OpPredicatedLoadINTEL = 6258,
     OpPredicatedStoreINTEL = 6259,
+    OpPauseINTEL = 6267,
     OpGroupIMulKHR = 6401,
     OpGroupFMulKHR = 6402,
     OpGroupBitwiseAndKHR = 6403,
@@ -2698,6 +2775,7 @@ enum Op {
     OpGroupLogicalAndKHR = 6406,
     OpGroupLogicalOrKHR = 6407,
     OpGroupLogicalXorKHR = 6408,
+    OpClampConvertFToSINTEL = 6424,
     OpRoundFToTF32INTEL = 6426,
     OpMaskedGatherINTEL = 6428,
     OpMaskedScatterINTEL = 6429,
@@ -3132,6 +3210,8 @@ inline void HasResultAndType(Op opcode, bool *hasResult, bool *hasResultType) {
     case OpImageBlockMatchGatherSSDQCOM: *hasResult = true; *hasResultType = true; break;
     case OpImageBlockMatchGatherSADQCOM: *hasResult = true; *hasResultType = true; break;
     case OpBFloat16MulAddQCOM: *hasResult = true; *hasResultType = true; break;
+    case OpImageVectorReadQCOM: *hasResult = true; *hasResultType = true; break;
+    case OpImageVectorWriteQCOM: *hasResult = false; *hasResultType = false; break;
     case OpCompositeConstructCoopMatQCOM: *hasResult = true; *hasResultType = true; break;
     case OpCompositeExtractCoopMatQCOM: *hasResult = true; *hasResultType = true; break;
     case OpExtractSubArrayQCOM: *hasResult = true; *hasResultType = true; break;
@@ -3167,6 +3247,15 @@ inline void HasResultAndType(Op opcode, bool *hasResult, bool *hasResultType) {
     case OpSpecConstantDataKHR: *hasResult = true; *hasResultType = true; break;
     case OpPoisonKHR: *hasResult = true; *hasResultType = true; break;
     case OpFreezeKHR: *hasResult = true; *hasResultType = true; break;
+    case OpGetInstanceCustomIndexAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpGetInstanceIdAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpGetObjectToWorldAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpGetWorldToObjectAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpRayQueryGetIntersectionInstanceLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpRayQueryGetIntersectionInstanceCustomIndexAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpRayQueryGetIntersectionInstanceIdAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpRayQueryGetIntersectionObjectToWorldAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
+    case OpRayQueryGetIntersectionWorldToObjectAtLevelAMDX: *hasResult = true; *hasResultType = true; break;
     case OpHitObjectRecordHitMotionNV: *hasResult = false; *hasResultType = false; break;
     case OpHitObjectRecordHitWithIndexMotionNV: *hasResult = false; *hasResultType = false; break;
     case OpHitObjectRecordMissMotionNV: *hasResult = false; *hasResultType = false; break;
@@ -3561,6 +3650,8 @@ inline void HasResultAndType(Op opcode, bool *hasResult, bool *hasResultType) {
     case OpTaskSequenceReleaseALTERA: *hasResult = false; *hasResultType = false; break;
     case OpTypeTaskSequenceALTERA: *hasResult = true; *hasResultType = false; break;
     case OpSubgroupBitcastShuffleINTEL: *hasResult = true; *hasResultType = true; break;
+    case OpStochasticRoundFToFINTEL: *hasResult = true; *hasResultType = true; break;
+    case OpClampStochasticRoundFToSINTEL: *hasResult = true; *hasResultType = true; break;
     case OpSubgroupBlockPrefetchINTEL: *hasResult = false; *hasResultType = false; break;
     case OpSubgroup2DBlockLoadINTEL: *hasResult = false; *hasResultType = false; break;
     case OpSubgroup2DBlockLoadTransformINTEL: *hasResult = false; *hasResultType = false; break;
@@ -3579,6 +3670,7 @@ inline void HasResultAndType(Op opcode, bool *hasResult, bool *hasResultType) {
     case OpConditionalCopyObjectINTEL: *hasResult = true; *hasResultType = true; break;
     case OpPredicatedLoadINTEL: *hasResult = true; *hasResultType = true; break;
     case OpPredicatedStoreINTEL: *hasResult = false; *hasResultType = false; break;
+    case OpPauseINTEL: *hasResult = false; *hasResultType = false; break;
     case OpGroupIMulKHR: *hasResult = true; *hasResultType = true; break;
     case OpGroupFMulKHR: *hasResult = true; *hasResultType = true; break;
     case OpGroupBitwiseAndKHR: *hasResult = true; *hasResultType = true; break;
@@ -3587,6 +3679,7 @@ inline void HasResultAndType(Op opcode, bool *hasResult, bool *hasResultType) {
     case OpGroupLogicalAndKHR: *hasResult = true; *hasResultType = true; break;
     case OpGroupLogicalOrKHR: *hasResult = true; *hasResultType = true; break;
     case OpGroupLogicalXorKHR: *hasResult = true; *hasResultType = true; break;
+    case OpClampConvertFToSINTEL: *hasResult = true; *hasResultType = true; break;
     case OpRoundFToTF32INTEL: *hasResult = true; *hasResultType = true; break;
     case OpMaskedGatherINTEL: *hasResult = true; *hasResultType = true; break;
     case OpMaskedScatterINTEL: *hasResult = false; *hasResultType = false; break;
@@ -3882,6 +3975,33 @@ inline const char* ImageFormatToString(ImageFormat value) {
     case ImageFormatR8ui: return "R8ui";
     case ImageFormatR64ui: return "R64ui";
     case ImageFormatR64i: return "R64i";
+    case ImageFormatNV12QCOM: return "NV12QCOM";
+    case ImageFormatNV12YQCOM: return "NV12YQCOM";
+    case ImageFormatNV12UVQCOM: return "NV12UVQCOM";
+    case ImageFormatP010QCOM: return "P010QCOM";
+    case ImageFormatP010YQCOM: return "P010YQCOM";
+    case ImageFormatP010UVQCOM: return "P010UVQCOM";
+    case ImageFormatTP10QCOM: return "TP10QCOM";
+    case ImageFormatTP10YQCOM: return "TP10YQCOM";
+    case ImageFormatTP10UVQCOM: return "TP10UVQCOM";
+    case ImageFormatUNORM_MIPI10QCOM: return "UNORM_MIPI10QCOM";
+    case ImageFormatUNORM_MIPI12QCOM: return "UNORM_MIPI12QCOM";
+    case ImageFormatUNSIGNED_MIPI10QCOM: return "UNSIGNED_MIPI10QCOM";
+    case ImageFormatUNSIGNED_MIPI12QCOM: return "UNSIGNED_MIPI12QCOM";
+    case ImageFormatCompressedRGBAQCOM: return "CompressedRGBAQCOM";
+    case ImageFormatCompressedRGBxQCOM: return "CompressedRGBxQCOM";
+    case ImageFormatCompressedNV12QCOM: return "CompressedNV12QCOM";
+    case ImageFormatCompressedNV12YQCOM: return "CompressedNV12YQCOM";
+    case ImageFormatCompressedNV12UVQCOM: return "CompressedNV12UVQCOM";
+    case ImageFormatCompressedP010QCOM: return "CompressedP010QCOM";
+    case ImageFormatCompressedP010YQCOM: return "CompressedP010YQCOM";
+    case ImageFormatCompressedP010UVQCOM: return "CompressedP010UVQCOM";
+    case ImageFormatCompressedTP10QCOM: return "CompressedTP10QCOM";
+    case ImageFormatCompressedTP10YQCOM: return "CompressedTP10YQCOM";
+    case ImageFormatCompressedTP10UVQCOM: return "CompressedTP10UVQCOM";
+    case ImageFormatCompressedNV124RQCOM: return "CompressedNV124RQCOM";
+    case ImageFormatCompressedNV124RYQCOM: return "CompressedNV124RYQCOM";
+    case ImageFormatCompressedNV124RUVQCOM: return "CompressedNV124RUVQCOM";
     default: return "Unknown";
     }
 }
@@ -4085,7 +4205,7 @@ inline const char* DecorationToString(Decoration value) {
     case DecorationStackCallINTEL: return "StackCallINTEL";
     case DecorationGlobalVariableOffsetINTEL: return "GlobalVariableOffsetINTEL";
     case DecorationCounterBuffer: return "CounterBuffer";
-    case DecorationHlslSemanticGOOGLE: return "HlslSemanticGOOGLE";
+    case DecorationUserSemantic: return "UserSemantic";
     case DecorationUserTypeGOOGLE: return "UserTypeGOOGLE";
     case DecorationFunctionRoundingModeINTEL: return "FunctionRoundingModeINTEL";
     case DecorationFunctionDenormModeINTEL: return "FunctionDenormModeINTEL";
@@ -4221,6 +4341,7 @@ inline const char* BuiltInToString(BuiltIn value) {
     case BuiltInShaderIndexAMDX: return "ShaderIndexAMDX";
     case BuiltInSamplerHeapEXT: return "SamplerHeapEXT";
     case BuiltInResourceHeapEXT: return "ResourceHeapEXT";
+    case BuiltInHitInstanceLevelAMDX: return "HitInstanceLevelAMDX";
     case BuiltInViewportMaskNV: return "ViewportMaskNV";
     case BuiltInSecondaryPositionNV: return "SecondaryPositionNV";
     case BuiltInSecondaryViewportMaskNV: return "SecondaryViewportMaskNV";
@@ -4276,7 +4397,7 @@ inline const char* BuiltInToString(BuiltIn value) {
     case BuiltInHitLSSRadiiNV: return "HitLSSRadiiNV";
     case BuiltInClusterIDNV: return "ClusterIDNV";
     case BuiltInCullMaskKHR: return "CullMaskKHR";
-    case BuiltInDeviceBarrierValidINTEL: return "DeviceBarrierValidINTEL";
+    case BuiltInDeviceBarrierExecutionValidINTEL: return "DeviceBarrierExecutionValidINTEL";
     default: return "Unknown";
     }
 }
@@ -4412,7 +4533,7 @@ inline const char* CapabilityToString(Capability value) {
     case CapabilityWorkgroupMemoryExplicitLayout16BitAccessKHR: return "WorkgroupMemoryExplicitLayout16BitAccessKHR";
     case CapabilitySubgroupVoteKHR: return "SubgroupVoteKHR";
     case CapabilityStorageBuffer16BitAccess: return "StorageBuffer16BitAccess";
-    case CapabilityStorageUniform16: return "StorageUniform16";
+    case CapabilityUniformAndStorageBuffer16BitAccess: return "UniformAndStorageBuffer16BitAccess";
     case CapabilityStoragePushConstant16: return "StoragePushConstant16";
     case CapabilityStorageInputOutput16: return "StorageInputOutput16";
     case CapabilityDeviceGroup: return "DeviceGroup";
@@ -4442,6 +4563,7 @@ inline const char* CapabilityToString(Capability value) {
     case CapabilityTextureBlockMatch2QCOM: return "TextureBlockMatch2QCOM";
     case CapabilityBFloat16MulAddQCOM: return "BFloat16MulAddQCOM";
     case CapabilitySubgroupSizeQCOM: return "SubgroupSizeQCOM";
+    case CapabilityVectorImageOperationsQCOM: return "VectorImageOperationsQCOM";
     case CapabilityMultipleWaitQueuesQCOM: return "MultipleWaitQueuesQCOM";
     case CapabilityImageGatherLinearQCOM: return "ImageGatherLinearQCOM";
     case CapabilityImageGatherExtendedModesQCOM: return "ImageGatherExtendedModesQCOM";
@@ -4464,6 +4586,8 @@ inline const char* CapabilityToString(Capability value) {
     case CapabilityConstantDataKHR: return "ConstantDataKHR";
     case CapabilityPoisonFreezeKHR: return "PoisonFreezeKHR";
     case CapabilityWeakLinkageAMD: return "WeakLinkageAMD";
+    case CapabilityRayTracingMultiLevelAccelerationStructureAMDX: return "RayTracingMultiLevelAccelerationStructureAMDX";
+    case CapabilityRayQueryMultiLevelAccelerationStructureAMDX: return "RayQueryMultiLevelAccelerationStructureAMDX";
     case CapabilitySampleMaskOverrideCoverageNV: return "SampleMaskOverrideCoverageNV";
     case CapabilityGeometryShaderPassthroughNV: return "GeometryShaderPassthroughNV";
     case CapabilityShaderViewportIndexLayerEXT: return "ShaderViewportIndexLayerEXT";
@@ -4505,7 +4629,7 @@ inline const char* CapabilityToString(Capability value) {
     case CapabilityFragmentShaderPixelInterlockEXT: return "FragmentShaderPixelInterlockEXT";
     case CapabilityDemoteToHelperInvocation: return "DemoteToHelperInvocation";
     case CapabilityDisplacementMicromapNV: return "DisplacementMicromapNV";
-    case CapabilityRayTracingOpacityMicromapEXT: return "RayTracingOpacityMicromapEXT";
+    case CapabilityRayTracingOpacityMicromapKHR: return "RayTracingOpacityMicromapKHR";
     case CapabilityShaderInvocationReorderNV: return "ShaderInvocationReorderNV";
     case CapabilityShaderInvocationReorderEXT: return "ShaderInvocationReorderEXT";
     case CapabilityBindlessTextureNV: return "BindlessTextureNV";
@@ -4603,7 +4727,12 @@ inline const char* CapabilityToString(Capability value) {
     case CapabilityGlobalVariableHostAccessINTEL: return "GlobalVariableHostAccessINTEL";
     case CapabilityGlobalVariableFPGADecorationsALTERA: return "GlobalVariableFPGADecorationsALTERA";
     case CapabilitySubgroupBitcastShuffleINTEL: return "SubgroupBitcastShuffleINTEL";
+    case CapabilityFloat8MatrixMultiplyAccumulateINTEL: return "Float8MatrixMultiplyAccumulateINTEL";
+    case CapabilityFloat4MatrixMultiplyAccumulateINTEL: return "Float4MatrixMultiplyAccumulateINTEL";
+    case CapabilityFloatConversionsFToFINTEL: return "FloatConversionsFToFINTEL";
+    case CapabilityFloatConversionsFToSINTEL: return "FloatConversionsFToSINTEL";
     case CapabilitySubgroupBufferPrefetchINTEL: return "SubgroupBufferPrefetchINTEL";
+    case CapabilityBFloat16ArithmeticEXT: return "BFloat16ArithmeticEXT";
     case CapabilitySubgroup2DBlockIOINTEL: return "Subgroup2DBlockIOINTEL";
     case CapabilitySubgroup2DBlockTransformINTEL: return "Subgroup2DBlockTransformINTEL";
     case CapabilitySubgroup2DBlockTransposeINTEL: return "Subgroup2DBlockTransposeINTEL";
@@ -4612,8 +4741,14 @@ inline const char* CapabilityToString(Capability value) {
     case CapabilityUntypedVariableLengthArrayINTEL: return "UntypedVariableLengthArrayINTEL";
     case CapabilitySpecConditionalINTEL: return "SpecConditionalINTEL";
     case CapabilityFunctionVariantsINTEL: return "FunctionVariantsINTEL";
+    case CapabilityAtomicBFloat16AddINTEL: return "AtomicBFloat16AddINTEL";
+    case CapabilityAtomicBFloat16MinMaxINTEL: return "AtomicBFloat16MinMaxINTEL";
     case CapabilityPredicatedIOINTEL: return "PredicatedIOINTEL";
+    case CapabilityAtomicInt16CompareExchangeINTEL: return "AtomicInt16CompareExchangeINTEL";
+    case CapabilityInt16AtomicsINTEL: return "Int16AtomicsINTEL";
+    case CapabilityAtomicBFloat16LoadStoreINTEL: return "AtomicBFloat16LoadStoreINTEL";
     case CapabilityRoundedDivideSqrtINTEL: return "RoundedDivideSqrtINTEL";
+    case CapabilityPauseINTEL: return "PauseINTEL";
     case CapabilityGroupUniformArithmeticKHR: return "GroupUniformArithmeticKHR";
     case CapabilityTensorFloat32RoundingINTEL: return "TensorFloat32RoundingINTEL";
     case CapabilityMaskedGatherScatterINTEL: return "MaskedGatherScatterINTEL";
@@ -4787,7 +4922,8 @@ inline const char* FPEncodingToString(FPEncoding value) {
     case FPEncodingFloat4E2M1EXT: return "Float4E2M1EXT";
     case FPEncodingFloat8UnsignedE8M0EXT: return "Float8UnsignedE8M0EXT";
     case FPEncodingMXInt8EXT: return "MXInt8EXT";
-    default: return "Unknown";
+    // Absent encoding (OpTypeFloat without the optional operand) means IEEE 754
+    default: return "IEEE-754";
     }
 }
 
@@ -4828,6 +4964,16 @@ inline const char* GatherModesToString(GatherModes value) {
     case GatherModesGatherDQCOM: return "GatherDQCOM";
     case GatherModesGatherH2QCOM: return "GatherH2QCOM";
     case GatherModesGatherV2QCOM: return "GatherV2QCOM";
+    default: return "Unknown";
+    }
+}
+
+inline const char* AccessShapeToString(AccessShape value) {
+    switch (value) {
+    case AccessShapeAccessShape2x1QCOM: return "AccessShape2x1QCOM";
+    case AccessShapeAccessShape3x1QCOM: return "AccessShape3x1QCOM";
+    case AccessShapeAccessShape4x1QCOM: return "AccessShape4x1QCOM";
+    case AccessShapeAccessShape2x2QCOM: return "AccessShape2x2QCOM";
     default: return "Unknown";
     }
 }
@@ -5248,6 +5394,8 @@ inline const char* OpToString(Op value) {
     case OpImageBlockMatchGatherSSDQCOM: return "OpImageBlockMatchGatherSSDQCOM";
     case OpImageBlockMatchGatherSADQCOM: return "OpImageBlockMatchGatherSADQCOM";
     case OpBFloat16MulAddQCOM: return "OpBFloat16MulAddQCOM";
+    case OpImageVectorReadQCOM: return "OpImageVectorReadQCOM";
+    case OpImageVectorWriteQCOM: return "OpImageVectorWriteQCOM";
     case OpCompositeConstructCoopMatQCOM: return "OpCompositeConstructCoopMatQCOM";
     case OpCompositeExtractCoopMatQCOM: return "OpCompositeExtractCoopMatQCOM";
     case OpExtractSubArrayQCOM: return "OpExtractSubArrayQCOM";
@@ -5283,6 +5431,15 @@ inline const char* OpToString(Op value) {
     case OpSpecConstantDataKHR: return "OpSpecConstantDataKHR";
     case OpPoisonKHR: return "OpPoisonKHR";
     case OpFreezeKHR: return "OpFreezeKHR";
+    case OpGetInstanceCustomIndexAtLevelAMDX: return "OpGetInstanceCustomIndexAtLevelAMDX";
+    case OpGetInstanceIdAtLevelAMDX: return "OpGetInstanceIdAtLevelAMDX";
+    case OpGetObjectToWorldAtLevelAMDX: return "OpGetObjectToWorldAtLevelAMDX";
+    case OpGetWorldToObjectAtLevelAMDX: return "OpGetWorldToObjectAtLevelAMDX";
+    case OpRayQueryGetIntersectionInstanceLevelAMDX: return "OpRayQueryGetIntersectionInstanceLevelAMDX";
+    case OpRayQueryGetIntersectionInstanceCustomIndexAtLevelAMDX: return "OpRayQueryGetIntersectionInstanceCustomIndexAtLevelAMDX";
+    case OpRayQueryGetIntersectionInstanceIdAtLevelAMDX: return "OpRayQueryGetIntersectionInstanceIdAtLevelAMDX";
+    case OpRayQueryGetIntersectionObjectToWorldAtLevelAMDX: return "OpRayQueryGetIntersectionObjectToWorldAtLevelAMDX";
+    case OpRayQueryGetIntersectionWorldToObjectAtLevelAMDX: return "OpRayQueryGetIntersectionWorldToObjectAtLevelAMDX";
     case OpHitObjectRecordHitMotionNV: return "OpHitObjectRecordHitMotionNV";
     case OpHitObjectRecordHitWithIndexMotionNV: return "OpHitObjectRecordHitWithIndexMotionNV";
     case OpHitObjectRecordMissMotionNV: return "OpHitObjectRecordMissMotionNV";
@@ -5317,12 +5474,12 @@ inline const char* OpToString(Op value) {
     case OpReorderThreadWithHintNV: return "OpReorderThreadWithHintNV";
     case OpTypeHitObjectNV: return "OpTypeHitObjectNV";
     case OpImageSampleFootprintNV: return "OpImageSampleFootprintNV";
-    case OpTypeCooperativeVectorNV: return "OpTypeCooperativeVectorNV";
+    case OpTypeVectorIdEXT: return "OpTypeVectorIdEXT";
     case OpCooperativeVectorMatrixMulNV: return "OpCooperativeVectorMatrixMulNV";
     case OpCooperativeVectorOuterProductAccumulateNV: return "OpCooperativeVectorOuterProductAccumulateNV";
     case OpCooperativeVectorReduceSumAccumulateNV: return "OpCooperativeVectorReduceSumAccumulateNV";
     case OpCooperativeVectorMatrixMulAddNV: return "OpCooperativeVectorMatrixMulAddNV";
-    case OpCooperativeMatrixConvertNV: return "OpCooperativeMatrixConvertNV";
+    case OpCooperativeMatrixConvertUseEXT: return "OpCooperativeMatrixConvertUseEXT";
     case OpEmitMeshTasksEXT: return "OpEmitMeshTasksEXT";
     case OpSetMeshOutputsEXT: return "OpSetMeshOutputsEXT";
     case OpGroupNonUniformPartitionEXT: return "OpGroupNonUniformPartitionEXT";
@@ -5370,7 +5527,7 @@ inline const char* OpToString(Op value) {
     case OpRayQueryGetIntersectionTriangleVertexPositionsKHR: return "OpRayQueryGetIntersectionTriangleVertexPositionsKHR";
     case OpTypeAccelerationStructureKHR: return "OpTypeAccelerationStructureKHR";
     case OpExecuteCallableNV: return "OpExecuteCallableNV";
-    case OpRayQueryGetClusterIdNV: return "OpRayQueryGetClusterIdNV";
+    case OpRayQueryGetIntersectionClusterIdNV: return "OpRayQueryGetIntersectionClusterIdNV";
     case OpHitObjectGetClusterIdNV: return "OpHitObjectGetClusterIdNV";
     case OpHitObjectGetRayTMinEXT: return "OpHitObjectGetRayTMinEXT";
     case OpHitObjectGetShaderBindingTableRecordIndexEXT: return "OpHitObjectGetShaderBindingTableRecordIndexEXT";
@@ -5677,6 +5834,8 @@ inline const char* OpToString(Op value) {
     case OpTaskSequenceReleaseALTERA: return "OpTaskSequenceReleaseALTERA";
     case OpTypeTaskSequenceALTERA: return "OpTypeTaskSequenceALTERA";
     case OpSubgroupBitcastShuffleINTEL: return "OpSubgroupBitcastShuffleINTEL";
+    case OpStochasticRoundFToFINTEL: return "OpStochasticRoundFToFINTEL";
+    case OpClampStochasticRoundFToSINTEL: return "OpClampStochasticRoundFToSINTEL";
     case OpSubgroupBlockPrefetchINTEL: return "OpSubgroupBlockPrefetchINTEL";
     case OpSubgroup2DBlockLoadINTEL: return "OpSubgroup2DBlockLoadINTEL";
     case OpSubgroup2DBlockLoadTransformINTEL: return "OpSubgroup2DBlockLoadTransformINTEL";
@@ -5695,6 +5854,7 @@ inline const char* OpToString(Op value) {
     case OpConditionalCopyObjectINTEL: return "OpConditionalCopyObjectINTEL";
     case OpPredicatedLoadINTEL: return "OpPredicatedLoadINTEL";
     case OpPredicatedStoreINTEL: return "OpPredicatedStoreINTEL";
+    case OpPauseINTEL: return "OpPauseINTEL";
     case OpGroupIMulKHR: return "OpGroupIMulKHR";
     case OpGroupFMulKHR: return "OpGroupFMulKHR";
     case OpGroupBitwiseAndKHR: return "OpGroupBitwiseAndKHR";
@@ -5703,6 +5863,7 @@ inline const char* OpToString(Op value) {
     case OpGroupLogicalAndKHR: return "OpGroupLogicalAndKHR";
     case OpGroupLogicalOrKHR: return "OpGroupLogicalOrKHR";
     case OpGroupLogicalXorKHR: return "OpGroupLogicalXorKHR";
+    case OpClampConvertFToSINTEL: return "OpClampConvertFToSINTEL";
     case OpRoundFToTF32INTEL: return "OpRoundFToTF32INTEL";
     case OpMaskedGatherINTEL: return "OpMaskedGatherINTEL";
     case OpMaskedScatterINTEL: return "OpMaskedScatterINTEL";

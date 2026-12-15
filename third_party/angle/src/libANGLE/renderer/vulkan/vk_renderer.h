@@ -11,6 +11,7 @@
 #define LIBANGLE_RENDERER_VULKAN_RENDERERVK_H_
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -63,6 +64,30 @@ struct SkippedSyncvalMessage
     std::array<const char *, kMaxSyncValExtraProperties> extraProperties = {};
 };
 
+// Thread-safe wrapper around per-memory-type VMA custom pools.
+class MemoryPoolArray : angle::NonCopyable
+{
+  public:
+    MemoryPoolArray()  = default;
+    ~MemoryPoolArray() = default;
+
+    void destroy(const Allocator &allocator);
+
+    VkResult getPool(const Allocator &allocator,
+                     uint32_t memoryTypeIndex,
+                     size_t maxBlockCount,
+                     VkDeviceSize blockSize,
+                     VmaPool *poolOut);
+
+  private:
+    static_assert(VK_MAX_MEMORY_TYPES <= 32, "mInitializedMask assumes at most 32 memory types");
+
+    // Bitmask of initialized pools for a lock-free fast path in getPool().
+    std::atomic<uint32_t> mInitializedMask{0};
+    angle::SimpleMutex mMutex;
+    std::array<Pool, VK_MAX_MEMORY_TYPES> mPools;
+};
+
 class ImageMemorySuballocator : angle::NonCopyable
 {
   public:
@@ -93,28 +118,24 @@ class ImageMemorySuballocator : angle::NonCopyable
                                               VkMemoryPropertyFlags flags);
 
     // Determines if dedicated memory is required for the allocation.
-    bool needsDedicatedMemory(VkDeviceSize size) const;
-
-    // Initializes a custom memory pool with a specific type index (if needed) and returns it.
-    VkResult getInitMemoryPool(Renderer *renderer, uint32_t poolMemoryTypeIndex, Pool **poolOut);
-    VkResult getDefaultMemoryPool(Renderer *renderer, uint32_t poolMemoryTypeIndex, Pool **poolOut);
+    bool needsDedicatedMemory(Renderer *renderer, VkDeviceSize size) const;
 
   private:
-    VkResult getMemoryPoolImpl(Renderer *renderer,
-                               std::array<Pool, VK_MAX_MEMORY_TYPES> &poolGroup,
-                               size_t maxBlockCount,
-                               VkDeviceSize blockSize,
-                               uint32_t poolMemoryTypeIndex,
-                               Pool **poolOut);
+    // Initializes a custom memory pool with a specific type index (if needed) and returns its
+    // handle.
+    VkResult getInitMemoryPool(Renderer *renderer, uint32_t poolMemoryTypeIndex, VmaPool *poolOut);
+    VkResult getDefaultMemoryPool(Renderer *renderer,
+                                  uint32_t poolMemoryTypeIndex,
+                                  VmaPool *poolOut);
 
     // Gets the block size for a specific memory pool.
     VkDeviceSize getInitialPoolBlockSize(Renderer *renderer, uint32_t poolMemoryTypeIndex);
-    VkDeviceSize getDefaultPoolBlockSize(Renderer *renderer);
+    VkDeviceSize getDefaultPoolBlockSize(Renderer *renderer) const;
 
     // Initial memory pools are smaller and have a max block count. If allocation fails on them, the
     // allocator moves to the default memory pools.
-    std::array<Pool, VK_MAX_MEMORY_TYPES> mInitMemoryPools;
-    std::array<Pool, VK_MAX_MEMORY_TYPES> mDefaultMemoryPools;
+    MemoryPoolArray mInitMemoryPools;
+    MemoryPoolArray mDefaultMemoryPools;
 };
 
 // Supports one semaphore from current surface, and one semaphore passed to
@@ -295,6 +316,7 @@ class Renderer : angle::NonCopyable
     const angle::FeaturesVk &getFeatures() const { return mFeatures; }
     uint32_t getMaxVertexAttribDivisor() const { return mMaxVertexAttribDivisor; }
     VkDeviceSize padVertexAttribBufferSizeIfNeeded(VkDeviceSize bufferSize);
+    gl::DrawBufferMask getValidDrawBuffers() const { return mValidDrawBuffers; }
     uint32_t getMaxColorInputAttachmentCount() const { return mMaxColorInputAttachmentCount; }
     ANGLE_INLINE bool isInFlightCommandsEmpty() const
     {
@@ -412,6 +434,17 @@ class Renderer : angle::NonCopyable
                                    vk::PipelineCacheAccess *pipelineCacheOut);
     angle::Result mergeIntoPipelineCache(vk::ErrorContext *context,
                                          const vk::PipelineCache &pipelineCache);
+    vk::PipelineBinariesCache *getPipelineBinariesCache() { return &mPipelineBinariesCache; }
+
+    // Whether it is allowed to use program's pipeline cache, otherwise need to use mPipelineCache.
+    bool allowProgramPipelineCache() const
+    {
+        // Pipeline binaries replace pipeline caches altogether
+        return !mFeatures.preferPipelineBinaries.enabled &&
+               !mFeatures.preferGlobalPipelineCache.enabled &&
+               mFeatures.warmUpPipelineCacheAtLink.enabled &&
+               !mFeatures.skipPipelineCacheSerialization.enabled;
+    }
 
     const std::vector<const char *> &getSkippedValidationMessages() const
     {
@@ -420,6 +453,13 @@ class Renderer : angle::NonCopyable
     const std::vector<vk::SkippedSyncvalMessage> &getSkippedSyncvalMessages() const
     {
         return mSkippedSyncvalMessages;
+    }
+
+    bool supportsStippledLines() const
+    {
+        return mLineRasterizationFeatures.stippledRectangularLines ||
+               mLineRasterizationFeatures.stippledBresenhamLines ||
+               mLineRasterizationFeatures.stippledSmoothLines;
     }
 
     bool isCoherentColorFramebufferFetchEmulated() const
@@ -745,6 +785,22 @@ class Renderer : angle::NonCopyable
 
     void logFeatures() const;
 
+    bool useTessellationDomainOriginDynamicState() const
+    {
+        return mPhysicalDeviceFeatures.tessellationShader &&
+               mFeatures.supportsFixedStateDynamicState.enabled;
+    }
+    bool useProvokingVertexModeDynamicState() const
+    {
+        return mFeatures.provokingVertex.enabled &&
+               mFeatures.supportsFixedStateDynamicState.enabled;
+    }
+    bool useRasterizationStreamDynamicState() const
+    {
+        return mFeatures.supportsGeometryStreamsCapability.enabled &&
+               mFeatures.supportsFixedStateDynamicState.enabled;
+    }
+
   private:
     angle::Result setupDevice(vk::ErrorContext *context,
                               const angle::FeatureOverrides &featureOverrides,
@@ -980,6 +1036,7 @@ class Renderer : angle::NonCopyable
     uint32_t mCurrentQueueFamilyIndex;
     uint32_t mMaxVertexAttribDivisor;
     VkDeviceSize mMaxVertexAttribStride;
+    mutable gl::DrawBufferMask mValidDrawBuffers;
     mutable uint32_t mMaxColorInputAttachmentCount;
     uint32_t mDefaultUniformBufferSize;
     VkDevice mDevice;
@@ -1038,6 +1095,7 @@ class Renderer : angle::NonCopyable
     //    for all access. Lock the mutex if externallySynchronizePipelineCacheAccess is enabled
     angle::SimpleMutex mPipelineCacheMutex;
     vk::PipelineCache mPipelineCache;
+    vk::PipelineBinariesCache mPipelineBinariesCache;
     size_t mCurrentPipelineCacheBlobCacheSlotIndex;
     size_t mPipelineCacheChunkCount;
     uint32_t mPipelineCacheVkUpdateTimeout;

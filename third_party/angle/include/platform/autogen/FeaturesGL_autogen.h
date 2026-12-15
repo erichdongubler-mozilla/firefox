@@ -92,6 +92,12 @@ struct FeaturesGL : FeatureSetBase
         &members,
     };
 
+    FeatureInfo packLastRowSeparatelyWhenFillingPackBuffer = {
+        "packLastRowSeparatelyWhenFillingPackBuffer",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
     FeatureInfo initializeCurrentVertexAttributes = {
         "initializeCurrentVertexAttributes",
         FeatureCategory::OpenGLWorkarounds,
@@ -148,12 +154,6 @@ struct FeaturesGL : FeatureSetBase
 
     FeatureInfo emulateMaxVertexAttribStride = {
         "emulateMaxVertexAttribStride",
-        FeatureCategory::OpenGLWorkarounds,
-        &members,
-    };
-
-    FeatureInfo dontInitializeUninitializedLocals = {
-        "dontInitializeUninitializedLocals",
         FeatureCategory::OpenGLWorkarounds,
         &members,
     };
@@ -236,6 +236,12 @@ struct FeaturesGL : FeatureSetBase
         &members,
     };
 
+    FeatureInfo useTexImageMultisampleForTesting = {
+        "useTexImageMultisampleForTesting",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
     FeatureInfo allowClearForRobustResourceInit = {
         "allowClearForRobustResourceInit",
         FeatureCategory::OpenGLWorkarounds,
@@ -268,6 +274,12 @@ struct FeaturesGL : FeatureSetBase
 
     FeatureInfo readback3DDepthStencilPbosDuringUpload = {
         "readback3DDepthStencilPbosDuringUpload",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo useScratchTextureForConvertingCopySubImage = {
+        "useScratchTextureForConvertingCopySubImage",
         FeatureCategory::OpenGLWorkarounds,
         &members,
     };
@@ -358,6 +370,12 @@ struct FeaturesGL : FeatureSetBase
 
     FeatureInfo disableDrawBuffersIndexed = {
         "disableDrawBuffersIndexed",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo disableShaderMultisampleInterpolation = {
+        "disableShaderMultisampleInterpolation",
         FeatureCategory::OpenGLWorkarounds,
         &members,
     };
@@ -746,8 +764,14 @@ struct FeaturesGL : FeatureSetBase
         &members,
     };
 
-    FeatureInfo limitOutputVaryingsTo256AtCompileTime = {
-        "limitOutputVaryingsTo256AtCompileTime",
+    FeatureInfo limitVaryingsAtCompileTime = {
+        "limitVaryingsAtCompileTime",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo limitShaderVariableFieldsAtCompileTime = {
+        "limitShaderVariableFieldsAtCompileTime",
         FeatureCategory::OpenGLWorkarounds,
         &members,
     };
@@ -814,6 +838,66 @@ struct FeaturesGL : FeatureSetBase
 
     FeatureInfo disablePixelLocalStorage = {
         "disablePixelLocalStorage",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo readPixelsViaSingleAttachmentFramebuffer = {
+        "readPixelsViaSingleAttachmentFramebuffer",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo rejectRenderbufferStorageWrappingDriverSize = {
+        "rejectRenderbufferStorageWrappingDriverSize",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo limitMaxTextureImageUnitsTo13 = {
+        "limitMaxTextureImageUnitsTo13",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo flushBeforeDrawFramebufferChange = {
+        "flushBeforeDrawFramebufferChange",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo ensurePreviousFramebufferNotDeleted = {
+        "ensurePreviousFramebufferNotDeleted",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo finishBeforeDeletingEGLImageRenderbuffer = {
+        "finishBeforeDeletingEGLImageRenderbuffer",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo emitWhileAsForWithLatch = {
+        "emitWhileAsForWithLatch",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo limitMaxVaryingVectorsTo15 = {
+        "limitMaxVaryingVectorsTo15",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo limitVertexOutputsAtLinkTime = {
+        "limitVertexOutputsAtLinkTime",
+        FeatureCategory::OpenGLWorkarounds,
+        &members,
+    };
+
+    FeatureInfo forceHighpPrecision = {
+        "forceHighpPrecision",
         FeatureCategory::OpenGLWorkarounds,
         &members,
     };

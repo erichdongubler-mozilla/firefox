@@ -553,7 +553,7 @@ angle::Result HardwareBufferImageSiblingVkAndroid::initImpl(DisplayVk *displayVk
     const uint32_t layerCount = mSize.depth;
     vkExtents.depth           = 1;
 
-    mImage = new vk::ImageHelper();
+    mImage = new vk::ImageHelper(VK_IMAGE_TYPE_2D);
 
     // disable robust init for this external image.
     bool robustInitEnabled = false;
@@ -710,7 +710,7 @@ angle::Result HardwareBufferImageSiblingVkAndroid::initImpl(DisplayVk *displayVk
     return angle::Result::Continue;
 }
 
-void HardwareBufferImageSiblingVkAndroid::onDestroy(const egl::Display *display)
+void HardwareBufferImageSiblingVkAndroid::onDestroy(const egl::ThreadSafeDisplay *display)
 {
     const AHBFunctions &functions = GetImplAs<DisplayVkAndroid>(display)->getAHBFunctions();
     ASSERT(functions.valid());

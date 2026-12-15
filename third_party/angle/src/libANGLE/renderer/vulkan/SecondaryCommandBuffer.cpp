@@ -171,6 +171,10 @@ const char *GetCommandString(CommandID id)
             return "SetFragmentShadingRate";
         case CommandID::SetFrontFace:
             return "SetFrontFace";
+        case CommandID::SetLineRasterizationMode:
+            return "SetLineRasterizationMode";
+        case CommandID::SetLineStippleEnable:
+            return "SetLineStippleEnable";
         case CommandID::SetLineWidth:
             return "SetLineWidth";
         case CommandID::SetLogicOp:
@@ -185,10 +189,14 @@ const char *GetCommandString(CommandID id)
             return "SetPrimitiveRestartEnable";
         case CommandID::SetPrimitiveTopology:
             return "SetPrimitiveTopology";
+        case CommandID::SetProvokingVertexMode:
+            return "SetProvokingVertexMode";
         case CommandID::SetRasterizerDiscardEnable:
             return "SetRasterizerDiscardEnable";
         case CommandID::SetRasterizationSamples:
             return "SetRasterizationSamples";
+        case CommandID::SetRasterizationStream:
+            return "SetRasterizationStream";
         case CommandID::SetSampleMask:
             return "SetSampleMask";
         case CommandID::SetScissor:
@@ -203,6 +211,8 @@ const char *GetCommandString(CommandID id)
             return "SetStencilTestEnable";
         case CommandID::SetStencilWriteMask:
             return "SetStencilWriteMask";
+        case CommandID::SetTessellationDomainOrigin:
+            return "SetTessellationDomainOrigin";
         case CommandID::SetVertexInput:
             return "SetVertexInput";
         case CommandID::SetViewport:
@@ -822,29 +832,34 @@ void SecondaryCommandBuffer::executeCommands(PrimaryCommandBuffer *primary)
                 {
                     const SetColorBlendEnableParams *params =
                         getParamPtr<SetColorBlendEnableParams>(currentCommand);
-                    const VkBool32 *colorBlendEnable = GetFirstArrayParameter<VkBool32>(params);
-                    vkCmdSetColorBlendEnableEXT(cmdBuffer, params->firstAttachment,
-                                                params->attachmentCount, colorBlendEnable);
+                    const VkBool32 colorBlendEnable = params->colorBlendEnable;
+                    vkCmdSetColorBlendEnableEXT(cmdBuffer, params->attachment, 1,
+                                                &colorBlendEnable);
                     break;
                 }
                 case CommandID::SetColorBlendEquation:
                 {
                     const SetColorBlendEquationParams *params =
                         getParamPtr<SetColorBlendEquationParams>(currentCommand);
-                    const VkColorBlendEquationEXT *colorBlendEquation =
-                        GetFirstArrayParameter<VkColorBlendEquationEXT>(params);
-                    vkCmdSetColorBlendEquationEXT(cmdBuffer, params->firstAttachment,
-                                                  params->attachmentCount, colorBlendEquation);
+                    const VkColorBlendEquationEXT colorBlendEquation = {
+                        static_cast<VkBlendFactor>(params->srcColorBlendFactor),
+                        static_cast<VkBlendFactor>(params->dstColorBlendFactor),
+                        static_cast<VkBlendOp>(params->colorBlendOp),
+                        static_cast<VkBlendFactor>(params->srcAlphaBlendFactor),
+                        static_cast<VkBlendFactor>(params->dstAlphaBlendFactor),
+                        static_cast<VkBlendOp>(params->alphaBlendOp),
+                    };
+                    vkCmdSetColorBlendEquationEXT(cmdBuffer, params->attachment, 1,
+                                                  &colorBlendEquation);
                     break;
                 }
                 case CommandID::SetColorWriteMask:
                 {
                     const SetColorWriteMaskParams *params =
                         getParamPtr<SetColorWriteMaskParams>(currentCommand);
-                    const VkColorComponentFlags *colorWriteMask =
-                        GetFirstArrayParameter<VkColorComponentFlags>(params);
-                    vkCmdSetColorWriteMaskEXT(cmdBuffer, params->firstAttachment,
-                                              params->attachmentCount, colorWriteMask);
+                    const VkColorComponentFlags colorWriteMask =
+                        static_cast<VkColorComponentFlags>(params->colorWriteMask);
+                    vkCmdSetColorWriteMaskEXT(cmdBuffer, params->attachment, 1, &colorWriteMask);
                     break;
                 }
                 case CommandID::SetCullMode:
@@ -930,6 +945,18 @@ void SecondaryCommandBuffer::executeCommands(PrimaryCommandBuffer *primary)
                     vkCmdSetFrontFaceEXT(cmdBuffer, params->frontFace);
                     break;
                 }
+                case CommandID::SetLineRasterizationMode:
+                {
+                    const SetLineRasterizationModeParams *params =
+                        getParamPtr<SetLineRasterizationModeParams>(currentCommand);
+                    vkCmdSetLineRasterizationModeEXT(cmdBuffer, params->lineRasterizationMode);
+                    break;
+                }
+                case CommandID::SetLineStippleEnable:
+                {
+                    vkCmdSetLineStippleEnableEXT(cmdBuffer, VK_FALSE);
+                    break;
+                }
                 case CommandID::SetLineWidth:
                 {
                     const SetLineWidthParams *params =
@@ -978,6 +1005,12 @@ void SecondaryCommandBuffer::executeCommands(PrimaryCommandBuffer *primary)
                     vkCmdSetPrimitiveTopologyEXT(cmdBuffer, params->primitiveTopology);
                     break;
                 }
+                case CommandID::SetProvokingVertexMode:
+                {
+                    vkCmdSetProvokingVertexModeEXT(cmdBuffer,
+                                                   VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
+                    break;
+                }
                 case CommandID::SetRasterizerDiscardEnable:
                 {
                     const SetRasterizerDiscardEnableParams *params =
@@ -990,6 +1023,11 @@ void SecondaryCommandBuffer::executeCommands(PrimaryCommandBuffer *primary)
                     const SetRasterizationSamplesParams *params =
                         getParamPtr<SetRasterizationSamplesParams>(currentCommand);
                     vkCmdSetRasterizationSamplesEXT(cmdBuffer, params->rasterizationSamples);
+                    break;
+                }
+                case CommandID::SetRasterizationStream:
+                {
+                    vkCmdSetRasterizationStreamEXT(cmdBuffer, 0);
                     break;
                 }
                 case CommandID::SetSampleMask:
@@ -1055,6 +1093,12 @@ void SecondaryCommandBuffer::executeCommands(PrimaryCommandBuffer *primary)
                                              params->writeFrontMask);
                     vkCmdSetStencilWriteMask(cmdBuffer, VK_STENCIL_FACE_BACK_BIT,
                                              params->writeBackMask);
+                    break;
+                }
+                case CommandID::SetTessellationDomainOrigin:
+                {
+                    vkCmdSetTessellationDomainOriginEXT(cmdBuffer,
+                                                        VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
                     break;
                 }
                 case CommandID::SetVertexInput:

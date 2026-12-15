@@ -11,6 +11,7 @@
 
 #include <string.h>
 #include <algorithm>
+#include <functional>
 #include <limits>
 
 #include "anglebase/numerics/safe_conversions.h"
@@ -419,7 +420,7 @@ struct ScopedBindVAO
 };
 
 void QueryContextStateGL(const FunctionsGL *functions,
-                         GLuint framebufferWithStencilBits,
+                         std::function<GLuint(void)> framebufferWithStencilBitsGetter,
                          ContextStateGL *state)
 {
     GetHelper(functions, GL_CURRENT_PROGRAM, &state->program);
@@ -584,7 +585,8 @@ void QueryContextStateGL(const FunctionsGL *functions,
     // Bind a framebuffer with stencil bits for the rest of the queries. Many queries related to
     // stencil will mask with the number of bits in the current stencil buffer.
     ScopedBindDrawFramebuffer scopedFramebufferWithStencil(
-        functions, state->framebuffers[angle::FramebufferBindingDraw], framebufferWithStencilBits);
+        functions, state->framebuffers[angle::FramebufferBindingDraw],
+        framebufferWithStencilBitsGetter());
 
     GetHelper(functions, GL_RENDERBUFFER_BINDING, &state->renderbuffer);
 
@@ -963,10 +965,10 @@ void SetDirtyBitExtIfStateDifferent(const T &a,
     SetDirtyBitIfStateDifferent(a.clipDepthMode, b.clipDepthMode, bits,
                                 gl::state::DIRTY_BIT_CLIP_CONTROL);
     SetDirtyBitIfStateDifferent(a.blendColor, b.blendColor, bits, gl::state::DIRTY_BIT_BLEND_COLOR);
-    SetDirtyBitIfStateDifferent(a.blendState.getAllEnabledMask(), b.blendState.getAllEnabledMask(),
-                                bits, gl::state::DIRTY_BIT_COLOR_MASK);
+    SetDirtyBitIfStateDifferent(a.blendState.getEnabledMask(), b.blendState.getEnabledMask(), bits,
+                                gl::state::DIRTY_BIT_BLEND_ENABLED);
     SetDirtyBitIfStateDifferent(a.blendState.getColorMaskBits(), b.blendState.getColorMaskBits(),
-                                bits, gl::state::DIRTY_BIT_BLEND_ENABLED);
+                                bits, gl::state::DIRTY_BIT_COLOR_MASK);
     SetDirtyBitIfStateDifferent(a.blendState.getSrcColorBits(), b.blendState.getSrcColorBits(),
                                 bits, gl::state::DIRTY_BIT_BLEND_FUNCS);
     SetDirtyBitIfStateDifferent(a.blendState.getDstColorBits(), b.blendState.getDstColorBits(),
@@ -1639,17 +1641,23 @@ StateManagerGL::~StateManagerGL()
         onFinish();
     }
 
-    if (mPlaceholderFbo != 0)
+    // When ensurePreviousFramebufferNotDeleted is enabled, the placeholder framebuffer must
+    // outlive every other framebuffer deletion on this context.  Skip deleting it and let it be
+    // reclaimed when the native context is destroyed.
+    if (!mFeatures.ensurePreviousFramebufferNotDeleted.enabled)
     {
-        deleteFramebuffer(mPlaceholderFbo);
-    }
-    if (mPlaceholderFboColorRenderbuffer != 0)
-    {
-        deleteRenderbuffer(mPlaceholderFboColorRenderbuffer);
-    }
-    if (mPlaceholderFboDepthStencilRenderbuffer != 0)
-    {
-        deleteRenderbuffer(mPlaceholderFboDepthStencilRenderbuffer);
+        if (mPlaceholderFbo != 0)
+        {
+            deleteFramebuffer(mPlaceholderFbo);
+        }
+        if (mPlaceholderFboColorRenderbuffer != 0)
+        {
+            deleteRenderbuffer(mPlaceholderFboColorRenderbuffer);
+        }
+        if (mPlaceholderFboDepthStencilRenderbuffer != 0)
+        {
+            deleteRenderbuffer(mPlaceholderFboDepthStencilRenderbuffer);
+        }
     }
 
     if (mDefaultVAO != 0)
@@ -1801,17 +1809,21 @@ void StateManagerGL::deleteFramebuffer(GLuint fbo)
 {
     if (fbo != 0)
     {
-        bool wasBound = false;
+        bool wasDrawBound = false;
         if (mHasSeparateFramebufferBindings)
         {
             for (size_t binding = 0; binding < mState.framebuffers.size(); ++binding)
             {
                 if (mState.framebuffers[binding] == fbo)
                 {
-                    GLenum enumValue = angle::FramebufferBindingToEnum(
-                        static_cast<angle::FramebufferBinding>(binding));
+                    angle::FramebufferBinding fbBinding =
+                        static_cast<angle::FramebufferBinding>(binding);
+                    if (fbBinding == angle::FramebufferBindingDraw)
+                    {
+                        wasDrawBound = true;
+                    }
+                    GLenum enumValue = angle::FramebufferBindingToEnum(fbBinding);
                     bindFramebuffer(enumValue, 0);
-                    wasBound = true;
                 }
             }
         }
@@ -1822,13 +1834,12 @@ void StateManagerGL::deleteFramebuffer(GLuint fbo)
             if (mState.framebuffers[angle::FramebufferBindingRead] == fbo)
             {
                 bindFramebuffer(GL_FRAMEBUFFER, 0);
-                wasBound = true;
+                wasDrawBound = true;
             }
         }
-        if (!wasBound && mHasUnflushedQueries &&
-            mFeatures.flushQueriesBeforeDeletingOrUnbindingFbo.enabled)
+        if (!wasDrawBound)
         {
-            forcefullyFlush();
+            flushQueriesIfNecessary();
         }
         mFunctions->deleteFramebuffers(1, &fbo);
     }
@@ -1876,6 +1887,12 @@ void StateManagerGL::useProgram(GLuint program)
 
 void StateManagerGL::forceUseProgram(GLuint program)
 {
+    // glUseProgram generates GL_INVALID_OPERATION while the current transform feedback is active
+    // and not paused, which would leave mState.program out of sync with the native state.  Pause
+    // it first; syncTransformFeedbackState() resumes it on the next draw if it is still unpaused
+    // in the frontend.
+    pauseTransformFeedback();
+
     mState.program = program;
     mFunctions->useProgram(program);
     mLocalDirtyBits.set(gl::state::DIRTY_BIT_PROGRAM_BINDING);
@@ -2135,8 +2152,29 @@ angle::Result StateManagerGL::setPixelPackBuffer(const gl::Context *context,
     return angle::Result::Continue;
 }
 
+void StateManagerGL::bindFramebufferNative(GLenum type, GLuint framebuffer)
+{
+    if (mFeatures.ensurePreviousFramebufferNotDeleted.enabled)
+    {
+        // Bind the placeholder framebuffer in between framebuffer binds so that the driver's
+        // reference to the previously bound complete framebuffer is always a framebuffer that
+        // outlives all other framebuffers.
+        ensurePlaceholderFramebuffer();
+        mFunctions->bindFramebuffer(type, mPlaceholderFbo);
+    }
+    mFunctions->bindFramebuffer(type, framebuffer);
+}
+
 void StateManagerGL::bindFramebuffer(GLenum type, GLuint framebuffer)
 {
+    if (type != GL_READ_FRAMEBUFFER && mState.framebuffers[angle::FramebufferBindingDraw] != 0 &&
+        mState.framebuffers[angle::FramebufferBindingDraw] != framebuffer &&
+        mFeatures.flushBeforeDrawFramebufferChange.enabled)
+    {
+        // Flush pending rendering on the outgoing draw framebuffer while still bound.
+        forcefullyFlush();
+    }
+
     bool framebufferChanged = false;
     switch (type)
     {
@@ -2144,9 +2182,13 @@ void StateManagerGL::bindFramebuffer(GLenum type, GLuint framebuffer)
             if (mState.framebuffers[angle::FramebufferBindingRead] != framebuffer ||
                 mState.framebuffers[angle::FramebufferBindingDraw] != framebuffer)
             {
+                if (mState.framebuffers[angle::FramebufferBindingDraw] != framebuffer)
+                {
+                    flushQueriesIfNecessary();
+                }
                 mState.framebuffers[angle::FramebufferBindingRead] = framebuffer;
                 mState.framebuffers[angle::FramebufferBindingDraw] = framebuffer;
-                mFunctions->bindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+                bindFramebufferNative(GL_FRAMEBUFFER, framebuffer);
 
                 mLocalDirtyBits.set(gl::state::DIRTY_BIT_READ_FRAMEBUFFER_BINDING);
                 mLocalDirtyBits.set(gl::state::DIRTY_BIT_DRAW_FRAMEBUFFER_BINDING);
@@ -2160,7 +2202,7 @@ void StateManagerGL::bindFramebuffer(GLenum type, GLuint framebuffer)
             if (mState.framebuffers[angle::FramebufferBindingRead] != framebuffer)
             {
                 mState.framebuffers[angle::FramebufferBindingRead] = framebuffer;
-                mFunctions->bindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+                bindFramebufferNative(GL_READ_FRAMEBUFFER, framebuffer);
 
                 mLocalDirtyBits.set(gl::state::DIRTY_BIT_READ_FRAMEBUFFER_BINDING);
 
@@ -2172,8 +2214,9 @@ void StateManagerGL::bindFramebuffer(GLenum type, GLuint framebuffer)
             ASSERT(mHasSeparateFramebufferBindings);
             if (mState.framebuffers[angle::FramebufferBindingDraw] != framebuffer)
             {
+                flushQueriesIfNecessary();
                 mState.framebuffers[angle::FramebufferBindingDraw] = framebuffer;
-                mFunctions->bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+                bindFramebufferNative(GL_DRAW_FRAMEBUFFER, framebuffer);
 
                 mLocalDirtyBits.set(gl::state::DIRTY_BIT_DRAW_FRAMEBUFFER_BINDING);
 
@@ -2186,26 +2229,44 @@ void StateManagerGL::bindFramebuffer(GLenum type, GLuint framebuffer)
             break;
     }
 
-    if (framebufferChanged)
+    if (framebufferChanged && mFeatures.flushOnFramebufferChange.enabled)
     {
-        if (mFeatures.flushOnFramebufferChange.enabled)
+        mFunctions->flush();
+    }
+}
+
+bool StateManagerGL::hasActiveQueries() const
+{
+    for (const QueryGL *query : mQueries)
+    {
+        if (query != nullptr)
         {
-            mFunctions->flush();
+            return true;
         }
-        if (mHasUnflushedQueries && mFeatures.flushQueriesBeforeDeletingOrUnbindingFbo.enabled)
-        {
-            forcefullyFlush();
-        }
+    }
+    return false;
+}
+
+void StateManagerGL::flushQueriesIfNecessary()
+{
+    if (mHasUnflushedQueries && mFeatures.flushQueriesBeforeDeletingOrUnbindingFbo.enabled)
+    {
+        forcefullyFlush();
     }
 }
 
 void StateManagerGL::onSyncedFlushOrFinish()
 {
-    mHasUnflushedQueries = false;
+    // A synced flush only retires the work recorded so far.  While a query is still active on
+    // the driver, any GPU work recorded afterwards (until glEndQuery) belongs to that query, so
+    // the predicate for flushQueriesBeforeDeletingOrUnbindingFbo must stay armed: every later
+    // framebuffer unbind/delete inside the query still has to be preceded by a flush.
+    mHasUnflushedQueries = hasActiveQueries();
 }
 
 void StateManagerGL::onFinish()
 {
+    onSyncedFlushOrFinish();
     if (mFeatures.deferGlDeleteBuffers.enabled)
     {
         mDeferredBufferDeletionsNeedFinish = false;
@@ -2239,6 +2300,7 @@ void StateManagerGL::onSerialCompleted(ExecutionSerial serial)
     if (mDeferredBufferDeletionsNeedFinish)
     {
         mFunctions->finish();
+        onSyncedFlushOrFinish();
         mDeferredBufferDeletionsNeedFinish = false;
         serial                             = mCurrentSerial++;
     }
@@ -2283,7 +2345,6 @@ void StateManagerGL::forcefullyFlush()
 
     // Sync creation not supported or failed; fall back to finish()
     mFunctions->finish();
-    onSyncedFlushOrFinish();
     onFinish();
 }
 
@@ -2329,24 +2390,30 @@ void StateManagerGL::beginQuery(gl::QueryType type, QueryGL *queryObject, GLuint
     ASSERT(mQueries[type] == nullptr);
     ASSERT(queryId != 0);
 
+    GLenum framebufferBinding =
+        mHasSeparateFramebufferBindings ? GL_DRAW_FRAMEBUFFER : GL_FRAMEBUFFER;
     GLuint oldFramebufferBindingDraw = mState.framebuffers[angle::FramebufferBindingDraw];
+    bool boundPlaceholderFbo         = false;
     if (mFeatures.bindCompleteFramebufferForTimerQueries.enabled &&
         (mState.framebuffers[angle::FramebufferBindingDraw] == 0 ||
-         mFunctions->checkFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) &&
+         mFunctions->checkFramebufferStatus(framebufferBinding) != GL_FRAMEBUFFER_COMPLETE) &&
         (type == gl::QueryType::TimeElapsed || type == gl::QueryType::Timestamp))
     {
         ensurePlaceholderFramebuffer();
-        bindFramebuffer(GL_DRAW_FRAMEBUFFER, mPlaceholderFbo);
+        bindFramebuffer(framebufferBinding, mPlaceholderFbo);
+        boundPlaceholderFbo = true;
     }
 
     mQueries[type] = queryObject;
     mFunctions->beginQuery(ToGLenum(type), queryId);
-    mHasUnflushedQueries = true;
 
-    if (oldFramebufferBindingDraw != mPlaceholderFbo)
+    if (boundPlaceholderFbo)
     {
-        bindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebufferBindingDraw);
+        bindFramebuffer(framebufferBinding, oldFramebufferBindingDraw);
     }
+    // Arm after restoring oldFramebufferBindingDraw so transient mPlaceholderFbo binds do not
+    // trigger an immediate synchronous flush (and skew TIME_ELAPSED) before any work is drawn.
+    mHasUnflushedQueries = true;
 }
 
 void StateManagerGL::endQuery(gl::QueryType type, QueryGL *queryObject, GLuint queryId)
@@ -2356,6 +2423,35 @@ void StateManagerGL::endQuery(gl::QueryType type, QueryGL *queryObject, GLuint q
     mQueries[type] = nullptr;
     mFunctions->endQuery(ToGLenum(type));
     mHasUnflushedQueries = true;
+}
+
+void StateManagerGL::queryCounter(gl::QueryType type, GLuint queryId)
+{
+    ASSERT(type == gl::QueryType::Timestamp);
+    ASSERT(queryId != 0);
+
+    GLenum framebufferBinding =
+        mHasSeparateFramebufferBindings ? GL_DRAW_FRAMEBUFFER : GL_FRAMEBUFFER;
+    GLuint oldFramebufferBindingDraw = mState.framebuffers[angle::FramebufferBindingDraw];
+    bool boundPlaceholderFbo         = false;
+    if (mFeatures.bindCompleteFramebufferForTimerQueries.enabled &&
+        (mState.framebuffers[angle::FramebufferBindingDraw] == 0 ||
+         mFunctions->checkFramebufferStatus(framebufferBinding) != GL_FRAMEBUFFER_COMPLETE))
+    {
+        ensurePlaceholderFramebuffer();
+        bindFramebuffer(framebufferBinding, mPlaceholderFbo);
+        boundPlaceholderFbo = true;
+    }
+
+    mFunctions->queryCounter(queryId, ToGLenum(type));
+    // Timestamp queries never go through StateManagerGL::beginQuery/endQuery; arm the
+    // flushQueriesBeforeDeletingOrUnbindingFbo predicate for them explicitly.
+    mHasUnflushedQueries = true;
+
+    if (boundPlaceholderFbo)
+    {
+        bindFramebuffer(framebufferBinding, oldFramebufferBindingDraw);
+    }
 }
 
 void StateManagerGL::updateDrawIndirectBufferBinding(const gl::Context *context)
@@ -2384,9 +2480,8 @@ void StateManagerGL::updateDispatchIndirectBufferBinding(const gl::Context *cont
 
 void StateManagerGL::pauseTransformFeedback()
 {
-    if (mCurrentTransformFeedback != nullptr)
+    if (mCurrentTransformFeedback != nullptr && mCurrentTransformFeedback->syncPausedState(true))
     {
-        mCurrentTransformFeedback->syncPausedState(true);
         onTransformFeedbackStateChange();
     }
 }
@@ -4638,10 +4733,9 @@ VertexArrayStateGL *StateManagerGL::getCurrentVAOState()
 
 void StateManagerGL::validateState()
 {
-    ensurePlaceholderFramebuffer();
-
     ContextStateGL queriedState(mCaps);
-    QueryContextStateGL(mFunctions, mPlaceholderFbo, &queriedState);
+    QueryContextStateGL(
+        mFunctions, [this]() { return ensurePlaceholderFramebuffer(); }, &queriedState);
     if (mState != queriedState)
     {
         std::ostringstream msg;
@@ -4671,10 +4765,9 @@ angle::Result StateManagerGL::syncFromNativeContext(const gl::Context *context,
     auto *platform   = ANGLEPlatformCurrent();
     double startTime = platform->currentTime(platform);
 
-    ensurePlaceholderFramebuffer();
-
     // Query the current driver state into outNativeContextState so that it can be restored later.
-    QueryContextStateGL(mFunctions, mPlaceholderFbo, outNativeContextState);
+    QueryContextStateGL(
+        mFunctions, [this]() { return ensurePlaceholderFramebuffer(); }, outNativeContextState);
 
     // Compute the dirty bits between the currently tracked state and the queried state in
     // outNativeContextState. This will ensure that all frontend states will be re-applied in the
@@ -4702,12 +4795,14 @@ angle::Result StateManagerGL::restoreNativeContext(const gl::Context *context,
     return angle::Result::Continue;
 }
 
-void StateManagerGL::ensurePlaceholderFramebuffer()
+GLuint StateManagerGL::ensurePlaceholderFramebuffer()
 {
     if (mPlaceholderFbo)
     {
-        return;
+        return mPlaceholderFbo;
     }
+
+    flushQueriesIfNecessary();
 
     GLenum framebufferBinding =
         mHasSeparateFramebufferBindings ? GL_DRAW_FRAMEBUFFER : GL_FRAMEBUFFER;
@@ -4733,6 +4828,8 @@ void StateManagerGL::ensurePlaceholderFramebuffer()
     mFunctions->bindFramebuffer(framebufferBinding,
                                 mState.framebuffers[angle::FramebufferBindingDraw]);
     mFunctions->bindRenderbuffer(GL_RENDERBUFFER, mState.renderbuffer);
+
+    return mPlaceholderFbo;
 }
 
 }  // namespace rx

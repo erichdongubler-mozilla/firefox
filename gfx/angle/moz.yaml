@@ -11,8 +11,8 @@ origin:
 
   url: https://chromium.googlesource.com/angle/angle
 
-  release: 76fb6f485785021e6e4c09e449bde7e413627f99 (Mon Oct 26 18:33:35 2026).
-  revision: 76fb6f485785021e6e4c09e449bde7e413627f99
+  release: 13067911ee6f424c65b31ee781791a28c3916569 (Tue Dec 08 20:06:41 2026).
+  revision: 13067911ee6f424c65b31ee781791a28c3916569
 
   license: BSD-3-Clause
   license-file: LICENSE

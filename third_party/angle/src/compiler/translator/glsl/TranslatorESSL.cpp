@@ -17,6 +17,8 @@
 #include "compiler/translator/tree_ops/MonomorphizeUnsupportedFunctions.h"
 #include "compiler/translator/tree_ops/RecordConstantPrecision.h"
 #include "compiler/translator/tree_ops/RemoveDynamicIndexing.h"
+#include "compiler/translator/tree_ops/glsl/EmitWhileAsForWithLatch.h"
+#include "compiler/translator/tree_ops/glsl/WrapStructConstructors.h"
 #include "compiler/translator/tree_util/FindSymbolNode.h"
 #include "compiler/translator/tree_util/ReplaceClipCullDistanceVariable.h"
 #include "compiler/translator/tree_util/RunAtTheEndOfShader.h"
@@ -77,7 +79,6 @@ bool TranslatorESSL::translate(TIntermBlock *root,
             getResources().NV_shader_noperspective_interpolation ||
             getResources().OES_shader_multisample_interpolation ||
             getResources().ANGLE_texture_multisample ||
-            getResources().OES_texture_storage_multisample_2d_array ||
             (getResources().ANGLE_shader_pixel_local_storage &&
              compileOptions.pls.type == ShPixelLocalStorageType::ImageLoadStore);
 
@@ -110,11 +111,26 @@ bool TranslatorESSL::translate(TIntermBlock *root,
             return false;
         }
 
+        if (compileOptions.avoidComplexExpressionsInStructConstructor)
+        {
+            if (!WrapStructConstructors(this, root, &getSymbolTable()))
+            {
+                return false;
+            }
+        }
+
         // anglebug.com/42265954: The ESSL spec has a bug with images as function arguments. The
         // recommended workaround is to inline functions that accept image arguments.
-        if (shaderVer >= 310 && !MonomorphizeUnsupportedFunctions(
-                                    this, root, &getSymbolTable(),
-                                    UnsupportedFunctionArgsBitSet{UnsupportedFunctionArgs::Image}))
+        //
+        // Additionally, some drivers don't handle structs with samplers passed to functions
+        // correctly.
+        UnsupportedFunctionArgsBitSet monomorphizeFlags{
+            UnsupportedFunctionArgs::StructContainingSamplers};
+        if (shaderVer >= 310)
+        {
+            monomorphizeFlags.set(UnsupportedFunctionArgs::Image);
+        }
+        if (!MonomorphizeUnsupportedFunctions(this, root, &getSymbolTable(), monomorphizeFlags))
         {
             return false;
         }
@@ -126,6 +142,24 @@ bool TranslatorESSL::translate(TIntermBlock *root,
         {
             return false;
         }
+    }
+
+    if (compileOptions.emitWhileAsForWithLatch)
+    {
+        if (!EmitWhileAsForWithLatch(this, root))
+        {
+            return false;
+        }
+    }
+
+    // TOutputESSL outputs every precision qualifier as highp with ignorePrecisionQualifiers.  Make
+    // the default precisions highp as well, so that anything still relying on them (such as
+    // expressions without any precision-qualified operand) is evaluated at highp too.  Like the
+    // rest of the translator, this assumes highp support in fragment shaders.
+    if (compileOptions.ignorePrecisionQualifiers)
+    {
+        sink << "precision highp float;\n";
+        sink << "precision highp int;\n";
     }
 
     // Write emulated built-in functions if needed.
@@ -234,6 +268,7 @@ bool TranslatorESSL::translate(TIntermBlock *root,
     TOutputESSL outputESSL(this, sink, compileOptions);
 
     root->traverse(&outputESSL);
+    outputESSL.finalize();
 
     return true;
 }
@@ -339,7 +374,9 @@ void TranslatorESSL::writeExtensionBehavior(const ShCompileOptions &compileOptio
             }
             else if (iter->first == TExtension::ANGLE_texture_multisample)
             {
-                // Don't emit anything. This functionality is core in ESSL 3.10.
+                // The ANGLE extension includes both 2D and 2D array textures.
+                sink << "#extension GL_OES_texture_storage_multisample_2d_array : "
+                     << GetBehaviorString(iter->second) << "\n";
                 continue;
             }
             else

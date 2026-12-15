@@ -489,13 +489,14 @@ angle::Result TextureD3D::releaseTexStorageIfMismatched(const gl::Context *conte
 
     if (forceReleaseStorage || shouldReleaseStorage())
     {
-        markAllImagesDirty();
-
         gl::CubeFaceArray<gl::TexLevelMask> copyImageMasks;
         copyImageMasks.fill(gl::TexLevelMask().set());
         copyImageMasks[faceIndex].set(level, false);
 
+        // Release storage before marking all images dirty so releaseTexStorage can still inspect
+        // each image's pre-release isDirty() state and avoid overwriting uncommitted staging data.
         ANGLE_TRY(releaseTexStorage(context, copyImageMasks));
+        markAllImagesDirty();
     }
 
     return angle::Result::Continue;
@@ -563,6 +564,12 @@ angle::Result TextureD3D::subImage(const gl::Context *context,
     {
         ImageD3D *image = getImage(index);
         ASSERT(image);
+
+        // Fail before anything is modified.
+        if (mTexStorage)
+        {
+            ANGLE_TRY(mTexStorage->checkSubImageSupported(context));
+        }
 
         if (shouldUseSetData(index, image) && !mTexStorage->isMultiplanar(context))
         {
@@ -650,7 +657,8 @@ angle::Result TextureD3D::fastUnpackPixels(const gl::Context *context,
                                            const gl::Box &destArea,
                                            GLenum sizedInternalFormat,
                                            GLenum type,
-                                           RenderTargetD3D *destRenderTarget)
+                                           RenderTargetD3D *destRenderTarget,
+                                           GLint level)
 {
     bool check = (unpack.skipRows != 0 || unpack.skipPixels != 0 || unpack.imageHeight != 0 ||
                   unpack.skipImages != 0);
@@ -672,6 +680,12 @@ angle::Result TextureD3D::fastUnpackPixels(const gl::Context *context,
     ANGLE_TRY(mRenderer->fastCopyBufferToTexture(
         context, unpack, unpackBuffer, static_cast<unsigned int>(offset), destRenderTarget,
         sizedInternalFormat, type, destArea));
+
+    // fastCopyBufferToTexture writes directly to the destination level's RTV on the GPU, bypassing
+    // CPU staging (updateSubresourceLevel) and gl::Framebuffer attachment dirty notifications, so
+    // we must explicitly invalidate the level's swizzle cache here.
+    ASSERT(mTexStorage);
+    mTexStorage->markLevelDirty(level);
 
     return angle::Result::Continue;
 }
@@ -811,7 +825,11 @@ angle::Result TextureD3D::generateMipmapUsingImages(const gl::Context *context,
                 gl::ImageIndex srcIndex = getImageIndex(baseLevel, layer);
 
                 ImageD3D *image = getImage(srcIndex);
-                ANGLE_TRY(image->copyFromTexStorage(context, srcIndex, mTexStorage));
+                // Only pull from GPU storage if CPU staging does not already hold newer data.
+                if (!image->isDirty())
+                {
+                    ANGLE_TRY(image->copyFromTexStorage(context, srcIndex, mTexStorage));
+                }
             }
         }
         else
@@ -1046,47 +1064,14 @@ angle::Result TextureD3D::setBaseLevel(const gl::Context *context, GLuint baseLe
     {
         // Even if the new base level has zero/invalid dimensions (making the texture incomplete),
         // changing GL_TEXTURE_BASE_LEVEL does not delete or invalidate pixel data in other mip
-        // levels (e.g. level 0). Because we must release mTexStorage now, we first back up any
-        // mip levels that match oldStorage into their respective ImageD3D staging buffers so their
-        // contents are preserved if the base level is later restored.
-        //
-        // We need to copy for both:
-        // 1. Render targets: GPU rendering modified the storage directly.
-        // 2. Fast-path uploads: TextureStorage11::setData wrote pixel data directly to the GPU
-        //    texture without creating an Image11 staging buffer (leaving the image clean and
-        //    unassociated). If storage is destroyed without backing this up, subsequent storage
-        //    recreation will not re-upload the data, leading to uninitialized memory reads.
-        const size_t storageLevels = mTexStorage->getLevelCount();
-
-        gl::ImageIndexIterator iterator = imageIterator();
-        while (iterator.hasNext())
-        {
-            const gl::ImageIndex index = iterator.next();
-            ImageD3D *image            = getImage(index);
-
-            RenderTargetD3D *renderTarget = nullptr;
-            if (mTexStorage->isRenderTarget())
-            {
-                ANGLE_TRY(mTexStorage->findRenderTarget(context, index, &renderTarget));
-            }
-
-            const bool dimensionsMatch =
-                isImageSubresourceMatchingStorage(index, image, oldStorageWidth, oldStorageHeight,
-                                                  oldStorageDepth, oldStorageFormat, storageLevels);
-
-            const bool hasNoStagingCopy =
-                image && !image->isDirty() &&
-                mState.getImageDesc(index).initState == gl::InitState::Initialized;
-
-            if (dimensionsMatch && (renderTarget || hasNoStagingCopy))
-            {
-                ANGLE_TRY(image->copyFromTexStorage(context, index, mTexStorage));
-            }
-        }
+        // levels (e.g. level 0). Back up any initialized, clean, matching subresources from
+        // mTexStorage into their ImageD3D staging buffers before releasing mTexStorage and
+        // marking images dirty for future re-upload.
+        gl::TexLevelMask copyImageMask;
+        copyImageMask.set();
+        ANGLE_TRY(releaseTexStorage(context, copyImageMask));
 
         markAllImagesDirty();
-
-        ANGLE_TRY(releaseTexStorage(context, gl::TexLevelMask()));
     }
 
     return angle::Result::Continue;
@@ -1136,38 +1121,45 @@ angle::Result TextureD3D::releaseTexStorage(
         }
     }
 
-    if (anyCopyMask)
+    const int storageWidth0    = anyCopyMask ? mTexStorage->getLevelWidth(0) : 0;
+    const int storageHeight0   = anyCopyMask ? mTexStorage->getLevelHeight(0) : 0;
+    const int storageDepth0    = anyCopyMask ? mTexStorage->getLevelDepth(0) : 0;
+    const GLenum storageFormat = anyCopyMask ? mTexStorage->getFormat() : GL_NONE;
+    const size_t storageLevels = anyCopyMask ? mTexStorage->getLevelCount() : 0;
+
+    gl::ImageIndexIterator iterator = imageIterator();
+    while (iterator.hasNext())
     {
-        const int storageWidth0    = mTexStorage->getLevelWidth(0);
-        const int storageHeight0   = mTexStorage->getLevelHeight(0);
-        const int storageDepth0    = mTexStorage->getLevelDepth(0);
-        const GLenum storageFormat = mTexStorage->getFormat();
-        const size_t storageLevels = mTexStorage->getLevelCount();
-
-        gl::ImageIndexIterator iterator = imageIterator();
-        while (iterator.hasNext())
+        const gl::ImageIndex index = iterator.next();
+        ImageD3D *image            = getImage(index);
+        if (!image)
         {
-            const gl::ImageIndex index = iterator.next();
-            ImageD3D *image            = getImage(index);
-            bool copyImage = false;
-            if (mState.getType() == gl::TextureType::CubeMap)
-            {
-                copyImage =
-                    copyStorageToImagesMask[index.cubeMapFaceIndex()][index.getLevelIndex()];
-            }
-            else
-            {
-                copyImage = copyStorageToImagesMask[0][index.getLevelIndex()];
-            }
+            continue;
+        }
 
-            const bool dimensionsMatch =
-                isImageSubresourceMatchingStorage(index, image, storageWidth0, storageHeight0,
-                                                  storageDepth0, storageFormat, storageLevels);
+        const bool copyImage =
+            (mState.getType() == gl::TextureType::CubeMap)
+                ? copyStorageToImagesMask[index.cubeMapFaceIndex()][index.getLevelIndex()]
+                : copyStorageToImagesMask[0][index.getLevelIndex()];
+        const bool isStorageInitialized =
+            !context || !context->isRobustResourceInitEnabled() ||
+            mState.getImageDesc(index).initState == gl::InitState::Initialized;
 
-            if (dimensionsMatch && copyImage)
-            {
-                ANGLE_TRY(image->copyFromTexStorage(context, index, mTexStorage));
-            }
+        if (!copyImage || !isStorageInitialized)
+        {
+            // Never copy uninitialized or invalidated GPU subresources into CPU staging, and drop
+            // any staging/storage association so mTexStorage->onDestroy() cannot recover them.
+            image->releaseStagingStorage();
+            continue;
+        }
+
+        // Only copy back from mTexStorage when !image->isDirty(). When image->isDirty() is true,
+        // CPU staging already holds newer uncommitted data that must not be overwritten.
+        if (!image->isDirty() &&
+            isImageSubresourceMatchingStorage(index, image, storageWidth0, storageHeight0,
+                                              storageDepth0, storageFormat, storageLevels))
+        {
+            ANGLE_TRY(image->copyFromTexStorage(context, index, mTexStorage));
         }
     }
 
@@ -1247,9 +1239,10 @@ angle::Result TextureD3D::initializeContents(const gl::Context *context,
         ANGLE_TRY(mTexStorage->getRenderTarget(context, index, &renderTarget));
         ANGLE_TRY(mRenderer->initRenderTarget(context, renderTarget));
 
-        // Force image clean again, the texture storage may have been re-created and the image used.
+        // Drop any stale CPU staging copy and mark clean now that GPU storage is cleared.
         if (image)
         {
+            image->releaseStagingStorage();
             image->markClean();
         }
 
@@ -1393,7 +1386,8 @@ angle::Result TextureD3D_2D::setImage(const gl::Context *context,
                          1);
 
         ANGLE_TRY(fastUnpackPixels(context, unpack, unpackBuffer, pixels, destArea,
-                                   internalFormatInfo.sizedInternalFormat, type, destRenderTarget));
+                                   internalFormatInfo.sizedInternalFormat, type, destRenderTarget,
+                                   index.getLevelIndex()));
 
         // Ensure we don't overwrite our newly initialized data
         mImageArray[index.getLevelIndex()]->markClean();
@@ -1431,7 +1425,7 @@ angle::Result TextureD3D_2D::setSubImage(const gl::Context *context,
         ASSERT(!mImageArray[index.getLevelIndex()]->isDirty());
 
         return fastUnpackPixels(context, unpack, unpackBuffer, pixels, area, mipFormat, type,
-                                renderTarget);
+                                renderTarget, index.getLevelIndex());
     }
     else
     {
@@ -1491,9 +1485,12 @@ angle::Result TextureD3D_2D::copyImage(const gl::Context *context,
                    sourceArea.y + sourceArea.height > fbSize.height;
 
     const gl::FramebufferAttachment *readAttachment = source->getReadColorAttachment();
+    // All mip levels share mTexStorage and base-level completeness. Do not restrict this check to
+    // matching mip levels: redefining any level (such as mip 0) when reading from another level of
+    // the same texture can release mTexStorage and leave the source level mip-incomplete in the
+    // recreated storage before the copy reads it.
     const bool isSelfCopy = readAttachment && readAttachment->type() == GL_TEXTURE &&
-                            GetImplAs<TextureD3D>(readAttachment->getTexture()) == this &&
-                            readAttachment->mipLevel() == index.getLevelIndex();
+                            GetImplAs<TextureD3D>(readAttachment->getTexture()) == this;
 
     // If redefining the destination would invalidate the source attachment, snapshot the source
     // first.
@@ -2204,10 +2201,12 @@ angle::Result TextureD3D_Cube::copyImage(const gl::Context *context,
                    sourceArea.y + sourceArea.height > fbSize.height;
 
     const gl::FramebufferAttachment *readAttachment = source->getReadColorAttachment();
+    // All faces and mip levels share mTexStorage and cube/mip completeness. Do not restrict this
+    // check to matching faces or mip levels: redefining any face or level when reading from another
+    // subresource of the same cube map can release mTexStorage and invalidate the source attachment
+    // before the copy reads it.
     const bool isSelfCopy = readAttachment && readAttachment->type() == GL_TEXTURE &&
-                            GetImplAs<TextureD3D>(readAttachment->getTexture()) == this &&
-                            readAttachment->mipLevel() == index.getLevelIndex() &&
-                            readAttachment->cubeMapFace() == index.getTarget();
+                            GetImplAs<TextureD3D>(readAttachment->getTexture()) == this;
 
     if (isSelfCopy)
     {
@@ -2666,6 +2665,7 @@ angle::Result TextureD3D_Cube::updateStorageFaceLevel(const gl::Context *context
     ASSERT(level >= 0 && static_cast<size_t>(faceIndex) < gl::kCubeFaceCount &&
            level < static_cast<int>(mImageArray[faceIndex].size()) &&
            mImageArray[faceIndex][level] != nullptr);
+    ASSERT(isFaceLevelComplete(faceIndex, level));
     ImageD3D *image = mImageArray[faceIndex][level].get();
 
     if (image->isDirty())
@@ -2850,7 +2850,8 @@ angle::Result TextureD3D_3D::setImage(const gl::Context *context,
                          getDepth(index.getLevelIndex()));
 
         ANGLE_TRY(fastUnpackPixels(context, unpack, unpackBuffer, pixels, destArea,
-                                   internalFormatInfo.sizedInternalFormat, type, destRenderTarget));
+                                   internalFormatInfo.sizedInternalFormat, type, destRenderTarget,
+                                   index.getLevelIndex()));
 
         // Ensure we don't overwrite our newly initialized data
         mImageArray[index.getLevelIndex()]->markClean();
@@ -2886,7 +2887,7 @@ angle::Result TextureD3D_3D::setSubImage(const gl::Context *context,
         ASSERT(!mImageArray[index.getLevelIndex()]->isDirty());
 
         return fastUnpackPixels(context, unpack, unpackBuffer, pixels, area, mipFormat, type,
-                                destRenderTarget);
+                                destRenderTarget, index.getLevelIndex());
     }
     else
     {

@@ -112,6 +112,7 @@ UNIFIED_SOURCES += [
     "/third_party/angle/src/libANGLE/renderer/vulkan/vk_helpers.cpp",
     "/third_party/angle/src/libANGLE/renderer/vulkan/vk_internal_shaders_autogen.cpp",
     "/third_party/angle/src/libANGLE/renderer/vulkan/vk_mandatory_format_support_table_autogen.cpp",
+    "/third_party/angle/src/libANGLE/renderer/vulkan/vk_pipeline_binary_cache.cpp",
     "/third_party/angle/src/libANGLE/renderer/vulkan/vk_ref_counted_event.cpp",
     "/third_party/angle/src/libANGLE/renderer/vulkan/vk_renderer.cpp",
     "/third_party/angle/src/libANGLE/renderer/vulkan/vk_resource.cpp",

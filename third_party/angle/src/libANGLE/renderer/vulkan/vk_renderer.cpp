@@ -24,6 +24,7 @@
 #include "anglebase/no_destructor.h"
 #include "common/debug.h"
 #include "common/platform.h"
+#include "common/span.h"
 #include "common/system_utils.h"
 #include "common/vulkan/libvulkan_loader.h"
 #include "common/vulkan/vulkan_icd.h"
@@ -175,10 +176,6 @@ constexpr uint32_t kPreferredDefaultUniformBufferSize = 64 * 1024u;
 // buffers will be larger.
 constexpr size_t kAllocationCountThresholdForDynamicVertexDataSize = 4096;
 
-// Maximum size to use VMA image suballocation. Any allocation greater than or equal to this
-// value will use a dedicated VkDeviceMemory.
-constexpr size_t kImageSizeThresholdForDedicatedMemoryAllocation = 8 * 1024 * 1024;
-
 // Maximum size for an allocated memory for a single object.
 constexpr VkDeviceSize kMemoryAllocationSizeLimit = 1 * 1024 * 1024 * 1024;
 
@@ -240,6 +237,24 @@ bool IsQualcommOpenSource(uint32_t vendorId, uint32_t driverId, const char *devi
     return strstr(deviceName, "Venus") != nullptr || strstr(deviceName, "Turnip") != nullptr;
 }
 
+bool IsXclipse()
+{
+    if (!IsAndroid())
+    {
+        return false;
+    }
+
+    std::string modelName;
+    if (!angle::android::GetSystemProperty(angle::android::kModelSystemPropertyName, &modelName))
+    {
+        return 0;
+    }
+
+    // Improve this when more Xclipse devices are available
+    return strstr(modelName.c_str(), "SM-S901B") != nullptr ||
+           strstr(modelName.c_str(), "SM-S926B") != nullptr;
+}
+
 bool StrLess(const char *a, const char *b)
 {
     return strcmp(a, b) < 0;
@@ -296,6 +311,9 @@ constexpr const char *kSkippedMessages[] = {
     "VUID-VkDescriptorImageInfo-descriptorType-06713",
     // http://crbug.com/1412096
     "VUID-VkImageCreateInfo-pNext-00990",
+    // Spec bug: https://gitlab.khronos.org/vulkan/vulkan/-/merge_requests/8706
+    "VUID-vkCmdDraw-None-09363",
+    "VUID-vkCmdDrawIndexed-None-09363",
     // http://anglebug.com/42266565
     "VUID-VkGraphicsPipelineCreateInfo-Input-07904",
     "VUID-VkGraphicsPipelineCreateInfo-Input-07905",
@@ -326,8 +344,6 @@ constexpr const char *kSkippedMessages[] = {
     "VUID-vkCmdDrawIndexed-None-09003",
     // https://anglebug.com/42266764
     "VUID-VkDescriptorImageInfo-imageView-07796",
-    // https://issuetracker.google.com/303441816
-    "VUID-VkRenderPassBeginInfo-renderPass-00904",
     // https://anglebug.com/573315711
     "VUID-VkRenderPassCreateInfo2-None-10916",
     // http://anglebug.com/42266888
@@ -1246,20 +1262,12 @@ class CacheDataHeader
         mChunkCRC = chunkCRC;
     }
 
-    void getData(uint32_t *versionOut,
-                 uint32_t *compressedDataCRCOut,
-                 uint32_t *cacheDataSizeOut,
-                 size_t *numChunksOut,
-                 size_t *chunkIndexOut,
-                 uint32_t *chunkCRCOut) const
-    {
-        *versionOut           = mVersion;
-        *compressedDataCRCOut = mCompressedDataCRC;
-        *cacheDataSizeOut     = mCacheDataSize;
-        *numChunksOut         = static_cast<size_t>(mNumChunks);
-        *chunkIndexOut        = static_cast<size_t>(mChunkIndex);
-        *chunkCRCOut          = mChunkCRC;
-    }
+    uint32_t getVersion() const { return mVersion; }
+    uint32_t getCompressedDataCRC() const { return mCompressedDataCRC; }
+    uint32_t getCacheDataSize() const { return mCacheDataSize; }
+    size_t getNumChunks() const { return mNumChunks; }
+    size_t getChunkIndex() const { return mChunkIndex; }
+    uint32_t getChunkCRC() const { return mChunkCRC; }
 
   private:
     // For pipeline cache, the values stored in key data has the following order:
@@ -1282,30 +1290,6 @@ class CacheDataHeader
 };
 
 ANGLE_DISABLE_STRUCT_PADDING_WARNINGS
-
-// Pack header data for the pipeline cache key data.
-void PackHeaderDataForPipelineCache(uint32_t compressedDataCRC,
-                                    uint32_t cacheDataSize,
-                                    size_t numChunks,
-                                    size_t chunkIndex,
-                                    uint32_t chunkCRC,
-                                    CacheDataHeader *dataOut)
-{
-    dataOut->setData(compressedDataCRC, cacheDataSize, numChunks, chunkIndex, chunkCRC);
-}
-
-// Unpack header data from the pipeline cache key data.
-void UnpackHeaderDataForPipelineCache(CacheDataHeader *data,
-                                      uint32_t *versionOut,
-                                      uint32_t *compressedDataCRCOut,
-                                      uint32_t *cacheDataSizeOut,
-                                      size_t *numChunksOut,
-                                      size_t *chunkIndexOut,
-                                      uint32_t *chunkCRCOut)
-{
-    data->getData(versionOut, compressedDataCRCOut, cacheDataSizeOut, numChunksOut, chunkIndexOut,
-                  chunkCRCOut);
-}
 
 void ComputePipelineCacheVkChunkKey(const VkPhysicalDeviceProperties &physicalDeviceProperties,
                                     const size_t slotIndex,
@@ -1548,9 +1532,9 @@ size_t StorePipelineCacheVkChunks(vk::GlobalOps *globalOps,
             --chunkIndex;
             const PipelineCacheVkChunkInfo &chunkInfo = chunkInfos[chunkIndex];
 
-            angle::BlobCacheValue value;
-            if (globalOps->getBlob(chunkInfo.cacheHash, &value) &&
-                value.size() == sizeof(CacheDataHeader) + chunkInfo.dataSize)
+            size_t blobSize = 0;
+            if (globalOps->getBlobSize(chunkInfo.cacheHash, &blobSize) &&
+                blobSize == sizeof(CacheDataHeader) + chunkInfo.dataSize)
             {
                 if (renderer->getFeatures().hasBlobCacheThatEvictsOldItemsFirst.enabled)
                 {
@@ -1608,8 +1592,8 @@ size_t StorePipelineCacheVkChunks(vk::GlobalOps *globalOps,
         // Add the header data, followed by the compressed data.
         ASSERT(cacheDataSize <= UINT32_MAX);
         CacheDataHeader headerData = {};
-        PackHeaderDataForPipelineCache(compressedDataCRC, static_cast<uint32_t>(cacheDataSize),
-                                       chunkInfos.size(), chunkIndex, chunkInfo.crc, &headerData);
+        headerData.setData(compressedDataCRC, static_cast<uint32_t>(cacheDataSize),
+                           chunkInfos.size(), chunkIndex, chunkInfo.crc);
         keyData.setSize(sizeof(CacheDataHeader) + chunkInfo.dataSize);
         memcpy(keyData.data(), &headerData, sizeof(CacheDataHeader));
         memcpy(keyData.data() + sizeof(CacheDataHeader), chunkInfo.data, chunkInfo.dataSize);
@@ -1717,25 +1701,19 @@ angle::Result GetAndDecompressPipelineCacheVk(vk::ErrorContext *context,
     }
 
     // Get the number of chunks and other values from the header for data validation.
-    uint32_t cacheVersion;
-    uint32_t compressedDataCRC;
-    uint32_t uncompressedCacheDataSize;
-    size_t numChunks;
-    size_t chunkIndex0;
-    uint32_t chunkCRC;
-
     CacheDataHeader headerData = {};
     memcpy(&headerData, keyData.data(), sizeof(CacheDataHeader));
-    UnpackHeaderDataForPipelineCache(&headerData, &cacheVersion, &compressedDataCRC,
-                                     &uncompressedCacheDataSize, &numChunks, &chunkIndex0,
-                                     &chunkCRC);
+    const uint32_t cacheVersion              = headerData.getVersion();
+    const uint32_t compressedDataCRC         = headerData.getCompressedDataCRC();
+    const uint32_t uncompressedCacheDataSize = headerData.getCacheDataSize();
+    const size_t numChunks                   = headerData.getNumChunks();
     if (cacheVersion == kPipelineCacheVersion)
     {
         // The data must not contain corruption.
-        if (chunkIndex0 != 0 || numChunks == 0 || uncompressedCacheDataSize == 0)
+        if (headerData.getChunkIndex() != 0 || numChunks == 0 || uncompressedCacheDataSize == 0)
         {
             FATAL() << "Unexpected values while unpacking chunk index 0: " << "cacheVersion = "
-                    << cacheVersion << ", chunkIndex = " << chunkIndex0
+                    << cacheVersion << ", chunkIndex = " << headerData.getChunkIndex()
                     << ", numChunks = " << numChunks
                     << ", uncompressedCacheDataSize = " << uncompressedCacheDataSize;
         }
@@ -1750,17 +1728,24 @@ angle::Result GetAndDecompressPipelineCacheVk(vk::ErrorContext *context,
 
     renderer->updatePipelineCacheChunkCount(numChunks);
 
-    size_t chunkSize      = keyData.size() - sizeof(CacheDataHeader);
-    size_t compressedSize = 0;
+    // Chunk 0 is the largest chunk: CompressAndStorePipelineCacheVk() splits the compressed data
+    // into chunks of ceil(compressedSize / numChunks) bytes, so only the last one can be smaller.
+    const size_t maxChunkSize = keyData.size() - sizeof(CacheDataHeader);
 
     uint32_t computedChunkCRC = kEnableCRCForPipelineCache ? angle::InitCRC32() : 0;
 
-    // Allocate enough memory.
-    angle::MemoryBuffer compressedData;
-    ANGLE_VK_CHECK(context, compressedData.resize(chunkSize * numChunks),
-                   VK_ERROR_INITIALIZATION_FAILED);
+    // As each chunk is fetched, inflate it into the decompressor's own output buffer instead of
+    // first concatenating the compressed chunks into an intermediate buffer.  finish() then moves
+    // that buffer into |uncompressedData| without copying.
+    angle::StreamingBlobDecompressor decompressor;
+    if (!decompressor.init(uncompressedCacheDataSize))
+    {
+        WARN() << "Failed to initialize pipeline cache decompressor for size "
+               << uncompressedCacheDataSize;
+        return angle::Result::Continue;
+    }
 
-    // To combine the parts of the pipelineCache data.
+    // Validate and stream-decompress each part of the pipelineCache data.
     for (size_t chunkIndex = 0; chunkIndex < numChunks; ++chunkIndex)
     {
         // Avoid processing 0 chunk again.
@@ -1779,47 +1764,43 @@ angle::Result GetAndDecompressPipelineCacheVk(vk::ErrorContext *context,
                 return angle::Result::Continue;
             }
 
-            // Validate the header values and ensure there is enough space to store.
-            uint32_t checkCacheVersion;
-            uint32_t checkCompressedDataCRC;
-            uint32_t checkUncompressedCacheDataSize;
-            size_t checkNumChunks;
-            size_t checkChunkIndex;
-
+            // Validate the header values and ensure the chunk is no larger than chunk 0.
             memcpy(&headerData, keyData.data(), sizeof(CacheDataHeader));
-            UnpackHeaderDataForPipelineCache(
-                &headerData, &checkCacheVersion, &checkCompressedDataCRC,
-                &checkUncompressedCacheDataSize, &checkNumChunks, &checkChunkIndex, &chunkCRC);
 
-            chunkSize = keyData.size() - sizeof(CacheDataHeader);
+            const size_t chunkSize = keyData.size() - sizeof(CacheDataHeader);
             bool isHeaderDataCorrupted =
-                (checkCacheVersion != cacheVersion) || (checkNumChunks != numChunks) ||
-                (checkUncompressedCacheDataSize != uncompressedCacheDataSize) ||
-                (checkCompressedDataCRC != compressedDataCRC) || (checkChunkIndex != chunkIndex) ||
-                (compressedData.size() < compressedSize + chunkSize);
+                (headerData.getVersion() != cacheVersion) ||
+                (headerData.getNumChunks() != numChunks) ||
+                (headerData.getCacheDataSize() != uncompressedCacheDataSize) ||
+                (headerData.getCompressedDataCRC() != compressedDataCRC) ||
+                (headerData.getChunkIndex() != chunkIndex) || (chunkSize > maxChunkSize);
             if (isHeaderDataCorrupted)
             {
                 WARN() << "Pipeline cache chunk header corrupted or old chunk: "
-                       << "checkCacheVersion = " << checkCacheVersion
+                       << "checkCacheVersion = " << headerData.getVersion()
                        << ", cacheVersion = " << cacheVersion
-                       << ", checkNumChunks = " << checkNumChunks << ", numChunks = " << numChunks
-                       << ", checkUncompressedCacheDataSize = " << checkUncompressedCacheDataSize
+                       << ", checkNumChunks = " << headerData.getNumChunks()
+                       << ", numChunks = " << numChunks
+                       << ", checkUncompressedCacheDataSize = " << headerData.getCacheDataSize()
                        << ", uncompressedCacheDataSize = " << uncompressedCacheDataSize
-                       << ", checkCompressedDataCRC = " << checkCompressedDataCRC
+                       << ", checkCompressedDataCRC = " << headerData.getCompressedDataCRC()
                        << ", compressedDataCRC = " << compressedDataCRC
-                       << ", checkChunkIndex = " << checkChunkIndex
-                       << ", chunkIndex = " << chunkIndex
-                       << ", compressedData.size() = " << compressedData.size()
-                       << ", (compressedSize + chunkSize) = " << (compressedSize + chunkSize);
+                       << ", checkChunkIndex = " << headerData.getChunkIndex()
+                       << ", chunkIndex = " << chunkIndex << ", maxChunkSize = " << maxChunkSize
+                       << ", chunkSize = " << chunkSize;
                 return angle::Result::Continue;
             }
         }
 
+        const angle::Span<const uint8_t> chunkData =
+            angle::Span(keyData).subspan(sizeof(CacheDataHeader));
+
         // CRC of the chunk should match the values in the header.
         if (kEnableCRCForPipelineCache)
         {
-            computedChunkCRC = angle::UpdateCRC32(
-                computedChunkCRC, keyData.data() + sizeof(CacheDataHeader), chunkSize);
+            const uint32_t chunkCRC = headerData.getChunkCRC();
+            computedChunkCRC =
+                angle::UpdateCRC32(computedChunkCRC, chunkData.data(), chunkData.size());
             if (computedChunkCRC != chunkCRC)
             {
                 if (chunkCRC == 0)
@@ -1846,9 +1827,15 @@ angle::Result GetAndDecompressPipelineCacheVk(vk::ErrorContext *context,
             }
         }
 
-        memcpy(compressedData.data() + compressedSize, keyData.data() + sizeof(CacheDataHeader),
-               chunkSize);
-        compressedSize += chunkSize;
+        if (!decompressor.decompressChunk(chunkData))
+        {
+            // Undecodable data means a stale or corrupt cache entry.  The pipeline cache is only
+            // an optimization and is rewritten on the next sync, so treat this as a cache miss
+            // rather than a device error.
+            WARN() << "Failed to decompress pipeline cache chunk " << chunkIndex << " of "
+                   << numChunks;
+            return angle::Result::Continue;
+        }
     }
 
     // CRC for compressed data and size for decompressed data should match the values in the header.
@@ -1862,10 +1849,11 @@ angle::Result GetAndDecompressPipelineCacheVk(vk::ErrorContext *context,
         ASSERT(computedCompressedDataCRC == compressedDataCRC);
     }
 
-    ANGLE_VK_CHECK(context,
-                   angle::DecompressBlob(compressedData.data(), compressedSize,
-                                         uncompressedCacheDataSize, uncompressedData),
-                   VK_ERROR_INITIALIZATION_FAILED);
+    if (!decompressor.finish(uncompressedData))
+    {
+        WARN() << "Failed to finish decompressing pipeline cache data";
+        return angle::Result::Continue;
+    }
 
     if (uncompressedData->size() != uncompressedCacheDataSize)
     {
@@ -2086,6 +2074,45 @@ VkResult RetrieveDeviceLostInfoFromDevice(VkDevice device,
     WARN() << faultString.str();
     return VK_SUCCESS;
 }
+
+#if defined(ANGLE_SHARED_LIBVULKAN)
+// Guards Volk's process-wide state, which is shared by every Renderer: the loadedModule,
+// loadedInstance and loadedDevice statics in volk.c, and all of Volk's vk* function pointer
+// globals, including the promoted *KHR/*EXT aliases assigned by the Init*FromCore() helpers.  That
+// state is defined by Volk, so it cannot live in this class.  Instead, the Volk calls that write it
+// are only reachable through an instance of this class, i.e. while its mutex is held.  The
+// Init*FromCore() aliases must likewise only be assigned while an instance is alive.
+//
+// Renderer initialization and Renderer::reloadVolkIfNeeded() may run concurrently for different
+// Renderers (e.g. eglInitialize on one display and eglMakeCurrent on another) without any other
+// lock in common.  Note that this only serializes writers; Vulkan calls made through the function
+// pointers are not synchronized with it.
+class [[nodiscard]] ScopedVolkLock final : angle::NonCopyable
+{
+  public:
+    ScopedVolkLock() : mLock(GetMutex()) {}
+
+    void initializeLoader(PFN_vkGetInstanceProcAddr getInstanceProcAddr)
+    {
+        VK_CALL(volkInitializeCustom, getInstanceProcAddr);
+    }
+
+    bool isInstanceLoaded(VkInstance instance) const { return volkGetLoadedInstance() == instance; }
+    void loadInstance(VkInstance instance) { VK_CALL(volkLoadInstanceOnly, instance); }
+
+    bool isDeviceLoaded(VkDevice device) const { return volkGetLoadedDevice() == device; }
+    void loadDevice(VkDevice device) { VK_CALL(volkLoadDevice, device); }
+
+  private:
+    static angle::SimpleMutex &GetMutex()
+    {
+        static angle::base::NoDestructor<angle::SimpleMutex> sMutex;
+        return *sMutex;
+    }
+
+    std::lock_guard<angle::SimpleMutex> mLock;
+};
+#endif  // defined(ANGLE_SHARED_LIBVULKAN)
 }  // namespace
 
 // OneOffCommandPool implementation.
@@ -2094,6 +2121,7 @@ OneOffCommandPool::OneOffCommandPool() : mProtectionType(vk::ProtectionType::Inv
 void OneOffCommandPool::init(vk::ProtectionType protectionType)
 {
     ASSERT(!mCommandPool.valid());
+    ASSERT(mPendingCommands.empty());
     mProtectionType = protectionType;
 }
 
@@ -2104,6 +2132,7 @@ void OneOffCommandPool::destroy(VkDevice device)
     {
         pending.commandBuffer.releaseHandle();
     }
+    mPendingCommands.clear();
     mCommandPool.destroy(device);
     mProtectionType = vk::ProtectionType::InvalidEnum;
 }
@@ -2244,6 +2273,7 @@ void Renderer::onDestroy(vk::ErrorContext *context)
     }
 
     (void)(finishResourceUse(context, mSubmittedResourceUse));
+    mSubmittedResourceUse.reset();
 
     if (mPlaceHolderDescriptorSetLayout)
     {
@@ -2422,12 +2452,17 @@ angle::Result Renderer::enableInstanceExtensions(vk::ErrorContext *context,
                                            instanceExtensionNames) &&
                                 useVulkanSwapchain == UseVulkanSwapchain::Yes);
 
+    const bool isSamsungDeviceWithSurfacelessQueryBug = IsXclipse() && GetAndroidSDKVersion() < 36;
+
     // TODO: Validation layer has a bug when vkGetPhysicalDeviceSurfaceFormats2KHR is called
     // on Mock ICD with surface handle set as VK_NULL_HANDLE. http://anglebug.com/42266098
+    // b/267953710: VK_GOOGLE_surfaceless_query isn't working on some Samsung Xclipse builds with
+    // Android API level below 36.
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsSurfacelessQueryExtension,
         ExtensionFound(VK_GOOGLE_SURFACELESS_QUERY_EXTENSION_NAME, instanceExtensionNames) &&
-            useVulkanSwapchain == UseVulkanSwapchain::Yes && !isMockICDEnabled());
+            useVulkanSwapchain == UseVulkanSwapchain::Yes && !isMockICDEnabled() &&
+            !isSamsungDeviceWithSurfacelessQueryBug);
 
     // VK_KHR_external_fence_capabilities and VK_KHR_extenral_semaphore_capabilities are promoted to
     // core in Vulkan 1.1
@@ -2550,7 +2585,10 @@ angle::Result Renderer::initialize(vk::ErrorContext *context,
                 angle::GetLibrarySymbol(mLibVulkanLibrary, "vkGetInstanceProcAddr"));
 
         // Set all vk* function ptrs
-        VK_CALL(volkInitializeCustom, vulkanLoaderGetInstanceProcAddr);
+        {
+            ScopedVolkLock volk;
+            volk.initializeLoader(vulkanLoaderGetInstanceProcAddr);
+        }
 
         uint32_t ver = VK_CALL(volkGetInstanceVersion);
         if (!IsAndroid() && ver < VK_MAKE_API_VERSION(0, 1, 1, 91))
@@ -2713,8 +2751,10 @@ angle::Result Renderer::initialize(vk::ErrorContext *context,
         ANGLE_SCOPED_DISABLE_MSAN();
         ANGLE_VK_TRY(context, VK_CALL(vkCreateInstance, &instanceInfo, nullptr, &mInstance));
 #if defined(ANGLE_SHARED_LIBVULKAN)
-        // Load volk if we are linking dynamically
-        VK_CALL(volkLoadInstance, mInstance);
+        // Load volk if we are linking dynamically.  Keep the lock while the promoted extension
+        // entry points are initialized below, as they are Volk globals too.
+        ScopedVolkLock volk;
+        volk.loadInstance(mInstance);
 #endif  // defined(ANGLE_SHARED_LIBVULKAN)
 
         // For promoted extensions, initialize their entry points from the core version.
@@ -2900,6 +2940,11 @@ angle::Result Renderer::initialize(vk::ErrorContext *context,
     ANGLE_VK_TRY(context, mPlaceHolderDescriptorSetLayout->init(context->getDevice(), createInfo));
     ASSERT(mPlaceHolderDescriptorSetLayout->valid());
 
+    if (mFeatures.preferPipelineBinaries.enabled)
+    {
+        ANGLE_TRY(mPipelineBinariesCache.init(context));
+    }
+
     return angle::Result::Continue;
 }
 
@@ -2912,9 +2957,9 @@ angle::Result Renderer::initializeMemoryAllocator(vk::ErrorContext *context)
         ASSERT(mTileMemoyTypeIndex != kInvalidMemoryTypeIndex);
     }
 
-    // The preferred heap block size was picked by looking at memory usage of
-    // Android apps. The allocator will start making blocks at 1/8 the max size
-    // and builds up block size as needed before capping at the max set here.
+    // The preferred heap block size was picked by looking at memory usage of Android apps. Buffer
+    // pools start with a smaller initial block, and double the block size as needed up to the size
+    // set here.
     mPreferredLargeHeapBlockSize = 8 * 1024 * 1024;
 
     // The first allocated buffer block from an empty buffer pool has a smaller size in order to
@@ -3057,63 +3102,81 @@ angle::Result Renderer::initializeMemoryAllocator(vk::ErrorContext *context)
 // The following features and properties are not promoted to any core Vulkan versions (up to Vulkan
 // 1.4):
 //
-// - VK_EXT_provoking_vertex:                          provokingVertexLast (feature)
-// - VK_EXT_transform_feedback:                        transformFeedback (feature),
-//                                                     geometryStreams (feature)
-// - VK_EXT_device_memory_report:                      deviceMemoryReport (feature)
-// - VK_EXT_multisampled_render_to_single_sampled:     multisampledRenderToSingleSampled (feature)
-// - VK_EXT_image_2d_view_of_3d:                       image2DViewOf3D (feature)
-//                                                     sampler2DViewOf3D (feature)
-// - VK_EXT_custom_border_color:                       customBorderColors (feature)
-//                                                     customBorderColorWithoutFormat (feature)
+// - VK_EXT_provoking_vertex:                         provokingVertexLast (feature)
+// - VK_EXT_transform_feedback:                       transformFeedback (feature),
+//                                                    geometryStreams (feature)
+// - VK_EXT_device_memory_report:                     deviceMemoryReport (feature)
+// - VK_EXT_multisampled_render_to_single_sampled:    multisampledRenderToSingleSampled (feature)
+// - VK_EXT_image_2d_view_of_3d:                      image2DViewOf3D (feature)
+//                                                    sampler2DViewOf3D (feature)
+// - VK_EXT_custom_border_color:                      customBorderColors (feature)
+//                                                    customBorderColorWithoutFormat (feature)
 // - VK_KHR_depth_clamp_zero_one or
-//   VK_EXT_depth_clamp_zero_one:                      depthClampZeroOne (feature)
-// - VK_EXT_depth_clip_control:                        depthClipControl (feature)
-// - VK_EXT_primitives_generated_query:                primitivesGeneratedQuery (feature),
-//                                                     primitivesGeneratedQueryWithRasterizerDiscard
-//                                                                                        (property)
-// - VK_EXT_primitive_topology_list_restart:           primitiveTopologyListRestart (feature)
-// - VK_EXT_extended_dynamic_state3:                   extendedDynamicState3AlphaToCoverageEnable
+//   VK_EXT_depth_clamp_zero_one:                     depthClampZeroOne (feature)
+// - VK_EXT_depth_clip_control:                       depthClipControl (feature)
+// - VK_EXT_primitives_generated_query:               primitivesGeneratedQuery (feature),
+//                                                    primitivesGeneratedQueryWithRasterizerDiscard
+//                                                                                       (property)
+// - VK_EXT_primitive_topology_list_restart:          primitiveTopologyListRestart (feature)
+// - VK_EXT_extended_dynamic_state3:                  extendedDynamicState3AlphaToCoverageEnable
 //                                                                                        (feature)
-//                                                     extendedDynamicState3AlphaToOneEnable
+//                                                    extendedDynamicState3AlphaToOneEnable
 //                                                                                        (feature)
-//                                                     extendedDynamicState3DepthClampEnable
+//                                                    extendedDynamicState3ColorBlendAdvanced
 //                                                                                        (feature)
-//                                                     dynamicPrimitiveTopologyUnrestricted
-//                                                                                        (property)
-// - VK_EXT_graphics_pipeline_library:                 graphicsPipelineLibrary (feature),
-//                                                     graphicsPipelineLibraryFastLinking (property)
-// - VK_KHR_fragment_shading_rate:                     pipelineFragmentShadingRate (feature)
-// - VK_EXT_fragment_shader_interlock:                 fragmentShaderPixelInterlock (feature)
-// - VK_EXT_pipeline_robustness:                       pipelineRobustness (feature)
-// - VK_EXT_pipeline_protected_access:                 pipelineProtectedAccess (feature)
+//                                                    extendedDynamicState3ColorBlendEnable
+//                                                                                        (feature)
+//                                                    extendedDynamicState3ColorBlendEquation
+//                                                                                        (feature)
+//                                                    extendedDynamicState3ColorWriteMask (feature)
+//                                                    extendedDynamicState3DepthClampEnable
+//                                                                                        (feature)
+//                                                    extendedDynamicState3DepthClipNegativeOneToOne
+//                                                                                        (feature)
+//                                                    extendedDynamicState3LineRasterizationMode
+//                                                                                        (feature)
+//                                                    extendedDynamicState3LineStippleEnable
+//                                                                                        (feature)
+//                                                    extendedDynamicState3LogicOpEnable (feature)
+//                                                    extendedDynamicState3PolygonMode (feature)
+//                                                    extendedDynamicState3RasterizationSamples
+//                                                                                        (feature)
+//                                                    extendedDynamicState3SampleMask (feature)
+//                                                    dynamicPrimitiveTopologyUnrestricted
+//                                                                                       (property)
+// - VK_EXT_graphics_pipeline_library:                graphicsPipelineLibrary (feature),
+//                                                    graphicsPipelineLibraryFastLinking (property)
+// - VK_KHR_fragment_shading_rate:                    pipelineFragmentShadingRate (feature)
+// - VK_EXT_fragment_shader_interlock:                fragmentShaderPixelInterlock (feature)
+// - VK_EXT_pipeline_robustness:                      pipelineRobustness (feature)
+// - VK_EXT_pipeline_protected_access:                pipelineProtectedAccess (feature)
 // - VK_EXT_rasterization_order_attachment_access or
-//   VK_ARM_rasterization_order_attachment_access:     rasterizationOrderColorAttachmentAccess
-//                                                                                   (feature)
-//                                                     rasterizationOrderDepthAttachmentAccess
-//                                                                                   (feature)
-//                                                     rasterizationOrderStencilAttachmentAccess
-//                                                                                   (feature)
+//   VK_ARM_rasterization_order_attachment_access:    rasterizationOrderColorAttachmentAccess
+//                                                                                  (feature)
+//                                                    rasterizationOrderDepthAttachmentAccess
+//                                                                                  (feature)
+//                                                    rasterizationOrderStencilAttachmentAccess
+//                                                                                  (feature)
 // - VK_KHR_swapchain_maintenance1 or
-//   VK_EXT_swapchain_maintenance1:                    swapchainMaintenance1 (feature)
-// - VK_EXT_legacy_dithering:                          supportsLegacyDithering (feature)
-// - VK_EXT_physical_device_drm:                       hasPrimary (property),
-//                                                     hasRender (property)
-// - VK_ANDROID_external_format_resolve:               externalFormatResolve (feature)
-// - VK_EXT_vertex_input_dynamic_state:                vertexInputDynamicState (feature)
-// - VK_EXT_shader_atomic_float:                       shaderImageFloat32Atomics (feature)
-// - VK_EXT_image_compression_control:                 imageCompressionControl (feature)
-// - VK_EXT_image_compression_control_swapchain:       imageCompressionControlSwapchain (feature)
-// - VK_EXT_device_fault:                              deviceFault (feature),
-//                                                     deviceFaultVendorBinary (feature)
-// - VK_EXT_astc_decode_mode:                          decodeModeSharedExponent (feature)
-// - VK_KHR_unified_image_layouts:                     unifiedImageLayouts (feature)
-// - VK_EXT_external_memory_host:                      minImportedHostPointerAlignment (property)
-// - VK_QCOM_tile_memory_heap:                         tileMemoryHeapFeatures (feature)
-//                                                     tileMemoryHeapProperties (property)
-// - VK_EXT_texture_compression_astc_3d:               textureCompressionASTC_3D (feature)
-// - VK_AMD_shader_core_properties:                    (properties)
-// - VK_KHR_pipeline_binary:                           pipelineBinaries (feature)
+//   VK_EXT_swapchain_maintenance1:                   swapchainMaintenance1 (feature)
+// - VK_EXT_legacy_dithering:                         supportsLegacyDithering (feature)
+// - VK_EXT_physical_device_drm:                      hasPrimary (property),
+//                                                    hasRender (property)
+// - VK_ANDROID_external_format_resolve:              externalFormatResolve (feature)
+// - VK_EXT_vertex_input_dynamic_state:               vertexInputDynamicState (feature)
+// - VK_EXT_shader_atomic_float:                      shaderImageFloat32Atomics (feature)
+// - VK_EXT_image_compression_control:                imageCompressionControl (feature)
+// - VK_EXT_image_compression_control_swapchain:      imageCompressionControlSwapchain (feature)
+// - VK_EXT_device_fault:                             deviceFault (feature),
+//                                                    deviceFaultVendorBinary (feature)
+// - VK_EXT_astc_decode_mode:                         decodeModeSharedExponent (feature)
+// - VK_KHR_unified_image_layouts:                    unifiedImageLayouts (feature)
+// - VK_EXT_external_memory_host:                     minImportedHostPointerAlignment (property)
+// - VK_QCOM_tile_memory_heap:                        tileMemoryHeapFeatures (feature)
+//                                                    tileMemoryHeapProperties (property)
+// - VK_EXT_texture_compression_astc_3d:              textureCompressionASTC_3D (feature)
+// - VK_AMD_shader_core_properties:                   (properties)
+// - VK_KHR_pipeline_binary:                          pipelineBinaries (feature)
 //
 void Renderer::appendDeviceExtensionFeaturesNotPromoted(
     const vk::ExtensionNameList &deviceExtensionNames,
@@ -4737,6 +4800,18 @@ void Renderer::initDeviceExtensionEntryPoints()
         {
             InitExtendedDynamicState3EXTWithBlendOperationAdvancedEXTFunctions(mDevice);
         }
+        if (useProvokingVertexModeDynamicState())
+        {
+            InitExtendedDynamicState3EXTWithProvokingVertexEXTFunctions(mDevice);
+        }
+        if (useRasterizationStreamDynamicState())
+        {
+            InitExtendedDynamicState3EXTWithTransformFeedbackEXTFunctions(mDevice);
+        }
+        if (getFeatures().bresenhamLineRasterization.enabled)
+        {
+            InitExtendedDynamicState3EXTWithLineRasterizationEXTFunctions(mDevice);
+        }
     }
     if (mFeatures.supportsFragmentShadingRate.enabled)
     {
@@ -4757,10 +4832,6 @@ void Renderer::initDeviceExtensionEntryPoints()
     if (mFeatures.supportsVertexInputDynamicState.enabled)
     {
         InitVertexInputDynamicStateEXTFunctions(mDevice);
-    }
-    if (mFeatures.supportsDynamicRenderingLocalRead.enabled)
-    {
-        InitDynamicRenderingLocalReadFunctions(mDevice);
     }
     if (mFeatures.supportsExternalSemaphoreFd.enabled ||
         mFeatures.supportsExternalSemaphoreFuchsia.enabled)
@@ -5055,12 +5126,17 @@ angle::Result Renderer::createDeviceAndQueue(vk::ErrorContext *context,
     initializeValidationMessageSuppressions();
 
     ANGLE_VK_TRY(context, VK_CALL(vkCreateDevice, mPhysicalDevice, &createInfo, nullptr, &mDevice));
+    {
 #if defined(ANGLE_SHARED_LIBVULKAN)
-    // Load volk if we are loading dynamically
-    VK_CALL(volkLoadDevice, mDevice);
+        // Load volk if we are loading dynamically.  Keep the lock while
+        // initDeviceExtensionEntryPoints() aliases the promoted extension entry points, as they are
+        // Volk globals too.
+        ScopedVolkLock volk;
+        volk.loadDevice(mDevice);
 #endif  // defined(ANGLE_SHARED_LIBVULKAN)
 
-    initDeviceExtensionEntryPoints();
+        initDeviceExtensionEntryPoints();
+    }
 
     ANGLE_TRY(mCommandQueue.init(context, queueFamily, enableProtectedContent, queueCount));
     ANGLE_TRY(mCleanUpThread.init());
@@ -5127,7 +5203,8 @@ angle::Result Renderer::createDeviceAndQueue(vk::ErrorContext *context,
     mMemoryAllocationTracker.onDeviceInit();
 
     // Synchronize the Vulkan pipeline cache to the blob cache every frame
-    if (mFeatures.syncPipelineCacheToBlobCacheEveryFrame.enabled)
+    if (mFeatures.syncPipelineCacheToBlobCacheEveryFrame.enabled &&
+        !mFeatures.preferPipelineBinaries.enabled)
     {
         mPipelineCacheVkUpdateTimeout = 1;
     }
@@ -5727,6 +5804,8 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
         IsQualcommOpenSource(mPhysicalDeviceProperties.vendorID, mDriverProperties.driverID,
                              mPhysicalDeviceProperties.deviceName);
     const bool isQualcommProprietary = isQualcomm && !isQualcommOpenSource;
+    bool isAdreno622 = mPhysicalDeviceProperties.deviceID == angle::kDeviceID_Adreno622;
+    bool isAdreno702 = mPhysicalDeviceProperties.deviceID == angle::kDeviceID_Adreno702;
 
     // Distinguish between the ARM proprietary driver and the Mesa open source driver
     const bool isMesaPanVK      = IsMesaPanVK(mDriverProperties.driverID);
@@ -6011,9 +6090,12 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
         &mFeatures, supportsPrimitiveTopologyListRestart,
         mPrimitiveTopologyListRestartFeatures.primitiveTopologyListRestart == VK_TRUE);
 
+    // Adreno 622 and 702 misrender pixels along shared primitive edges with
+    // VK_EXT_blend_operation_advanced; framebuffer fetch emulation renders them correctly.
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsBlendOperationAdvanced,
-        ExtensionFound(VK_EXT_BLEND_OPERATION_ADVANCED_EXTENSION_NAME, deviceExtensionNames));
+        ExtensionFound(VK_EXT_BLEND_OPERATION_ADVANCED_EXTENSION_NAME, deviceExtensionNames) &&
+            !(isQualcommProprietary && (isAdreno622 || isAdreno702)));
 
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsFormatFeatureFlags2,
@@ -6242,9 +6324,12 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
     ANGLE_FEATURE_CONDITION(&mFeatures, forceMaxUniformBufferSize16KB,
                             isQualcommProprietary && isAdreno540);
 
-    bool isAdreno702 = mPhysicalDeviceProperties.deviceID == angle::kDeviceID_Adreno702;
     ANGLE_FEATURE_CONDITION(&mFeatures, splitCrossFormatLayeredImageCopy,
-                            isQualcommProprietary && isAdreno702);
+                            isQualcommProprietary && (isAdreno622 || isAdreno702));
+    ANGLE_FEATURE_CONDITION(&mFeatures, mutableFormatForIntColorImages,
+                            isQualcommProprietary && (isAdreno622 || isAdreno702));
+    ANGLE_FEATURE_CONDITION(&mFeatures, avoidRelaxedPrecisionOnIntegers,
+                            isQualcommProprietary && (isAdreno622 || isAdreno702));
 
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsImageFormatList,
@@ -6636,6 +6721,7 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
         &mFeatures, supportsLogicOpDynamicState,
         mFeatures.supportsExtendedDynamicState2.enabled &&
             mExtendedDynamicState2Features.extendedDynamicState2LogicOp == VK_TRUE &&
+            mPhysicalDeviceFeatures.logicOp &&
             !(IsLinux() && isIntel && driverVersion < angle::VersionTriple(22, 2, 0)) &&
             !(IsAndroid() && isGalaxyS23));
 
@@ -6646,9 +6732,11 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
 
     // VK_EXT_extended_dynamic_state3 has lots of features, all of which are optional.  So
     // supportsExtendedDynamicState3 only checks for the presence of the extension.
+    // Disabled on Samsung due to driver bugs (https://issues.angleproject.org/issues/579500670)
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsExtendedDynamicState3,
-        ExtensionFound(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, deviceExtensionNames));
+        ExtensionFound(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, deviceExtensionNames) &&
+            !isSamsung);
 
     // Static state for rasterizer discard is tricky in Vulkan.  The spec says that
     // post-rasterization state is "ignored" when rasterizer discard is enabled.  Unfortunately,
@@ -6665,23 +6753,85 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
     const bool isRasterizerDiscardDynamicState =
         mFeatures.useRasterizerDiscardEnableDynamicState.enabled;
 
+    // Line rasterization can be made dynamic if Bresenham lines are supported at all and can be
+    // made dynamic.  However, Vulkan also requires that if stippled lines are supported in any
+    // form, that stipple-line-enable is also set.  ANGLE always disable stippled lines, so only the
+    // lineStippleEnable dynamic state is needed (and not lineStipple, which would set the stipple
+    // pattern).
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsLineRasterizationModeDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mFeatures.bresenhamLineRasterization.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3LineRasterizationMode == VK_TRUE &&
+            (!supportsStippledLines() ||
+             mExtendedDynamicState3Features.extendedDynamicState3LineStippleEnable) &&
+            isRasterizerDiscardDynamicState);
+
+    // Bresenham lines should **not** be enabled if:
+    //
+    // * multisampling (http://anglebug.com/42262723), or
+    // * (according to VUID-vkCmdDraw-None-10608), any of the following is enabled:
+    //   * alphaToCoverageEnable,
+    //   * alphaToOneEnable
+    //   * sampleShadingEnable
+    //
+    // We cannot support these state being dynamic if bresenham line state is static as pipeline
+    // creation decides to use bresenham lines based on the other state's static value.
+    const bool hasStaticBresenhamLineState =
+        mFeatures.bresenhamLineRasterization.enabled &&
+        !mFeatures.supportsLineRasterizationModeDynamicState.enabled;
+
     // Disabled on Intel/windows drivers, failing
     // FramebufferFetchES31.DrawNonFetchDrawFetchInStorageBuffer*,
     // SimpleStateChangeTestES31.FragWriteSSBOThenChangeDrawbuffersThenWriteSSBO*,
     // VulkanPerformanceCounterTest_ES31.ColorMaskedFramebufferFetchDraw*, and
     // VulkanPerformanceCounterTest_ES31.FramebufferFetchRenderPassThenColorMaskedDraw* tests.
+    //
+    // Disabled on Intel/mesa drivers, due to driver bugs.  http://crbug.com/577864200
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsAlphaToCoverageEnableDynamicState,
         mFeatures.supportsExtendedDynamicState3.enabled &&
             mExtendedDynamicState3Features.extendedDynamicState3AlphaToCoverageEnable == VK_TRUE &&
-            isRasterizerDiscardDynamicState && !(isIntel && IsWindows()));
+            isRasterizerDiscardDynamicState && !hasStaticBresenhamLineState &&
+            !(isIntel && IsWindows()) && !(isIntel && IsLinux()));
 
     // Disabled on Imagination drivers due to test failures and device loss.
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsAlphaToOneEnableDynamicState,
         mFeatures.supportsExtendedDynamicState3.enabled &&
             mExtendedDynamicState3Features.extendedDynamicState3AlphaToOneEnable == VK_TRUE &&
-            isRasterizerDiscardDynamicState && !isPowerVR);
+            isRasterizerDiscardDynamicState && !hasStaticBresenhamLineState && !isPowerVR);
+
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsColorBlendEnableDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3ColorBlendEnable == VK_TRUE &&
+            isRasterizerDiscardDynamicState);
+
+    // Drivers typically either support both colorBlendEnable and colorBlendEquation or neither.  To
+    // simplify deciding when static state needs to be set, make colorBlendEquation dynamic state
+    // use conditional to colorBlendEnable.  This way, it's not possible to set blend equations
+    // dynamically while blend-enable is static.
+    //
+    // Additionally, it's unnecessarily complicated to have colorBlendEquation dynamic but not
+    // colorBlendAdvanced, so those are enabled by the same feature flag.
+    //
+    // Disabled on Nvidia due corner-case failures (http://anglebug.com/584396636)
+    const bool hasStaticAdvancedBlend =
+        mFeatures.supportsBlendOperationAdvanced.enabled &&
+        mExtendedDynamicState3Features.extendedDynamicState3ColorBlendAdvanced == VK_FALSE;
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsColorBlendEquationDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mFeatures.supportsColorBlendEnableDynamicState.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3ColorBlendEquation == VK_TRUE &&
+            !hasStaticAdvancedBlend && isRasterizerDiscardDynamicState && !isNvidia);
+
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsColorWriteMaskDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3ColorWriteMask == VK_TRUE &&
+            isRasterizerDiscardDynamicState);
 
     // Disabled on Imagination drivers due to failure of a few dEQP tests.
     ANGLE_FEATURE_CONDITION(
@@ -6689,6 +6839,65 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
         mFeatures.supportsExtendedDynamicState3.enabled &&
             mExtendedDynamicState3Features.extendedDynamicState3DepthClampEnable == VK_TRUE &&
             mPhysicalDeviceFeatures.depthClamp && isRasterizerDiscardDynamicState && !isPowerVR);
+
+    // Disabled on Intel/Windows drivers due to rendering corruption across many tests.
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsDepthClipNegativeOneToOneDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3DepthClipNegativeOneToOne ==
+                VK_TRUE &&
+            mFeatures.supportsDepthClipControl.enabled && isRasterizerDiscardDynamicState &&
+            !(isIntel && IsWindows()));
+
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsLogicOpEnableDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3LogicOpEnable == VK_TRUE &&
+            mFeatures.supportsLogicOpDynamicState.enabled && isRasterizerDiscardDynamicState);
+
+    // Disabled on Imagination drivers due to failure of the StateChangeTestES3.PolygonMode test
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsPolygonModeDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3PolygonMode == VK_TRUE &&
+            !isPowerVR);
+
+    // Disabled on old Nvidia drivers due to multisample test failures in dEQP as well as
+    // TextureSampleShadingTest.Basic.  Failures were observed on the 535 driver, but not on 610.
+    // Unknown at which version the driver is fixed.
+    //
+    // Disabled on Intel/mesa drivers, due to driver bugs.  http://crbug.com/582924488
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsRasterizationSamplesDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3RasterizationSamples == VK_TRUE &&
+            isRasterizerDiscardDynamicState && !hasStaticBresenhamLineState &&
+            !(isNvidia && driverVersion < angle::VersionTriple(610, 0, 0)) &&
+            !(isIntel && IsLinux()));
+
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsSampleMaskDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled &&
+            mExtendedDynamicState3Features.extendedDynamicState3SampleMask == VK_TRUE &&
+            isRasterizerDiscardDynamicState);
+
+    // There are some state that needs to be set dynamically (with shader object), but they are not
+    // controllable by GLES; they are bundled together and set once when the command buffer starts.
+    //
+    // Disabled on Imagination drivers due to failure in provoking vertex tests.
+    const bool hasStaticTessellationDomainOrigin =
+        mPhysicalDeviceFeatures.tessellationShader &&
+        mExtendedDynamicState3Features.extendedDynamicState3TessellationDomainOrigin == VK_FALSE;
+    const bool hasStaticProvokingVertexMode =
+        mFeatures.provokingVertex.enabled &&
+        mExtendedDynamicState3Features.extendedDynamicState3ProvokingVertexMode == VK_FALSE;
+    const bool hasStaticRasterizationStream =
+        mFeatures.supportsGeometryStreamsCapability.enabled &&
+        mExtendedDynamicState3Features.extendedDynamicState3RasterizationStream == VK_FALSE;
+    ANGLE_FEATURE_CONDITION(
+        &mFeatures, supportsFixedStateDynamicState,
+        mFeatures.supportsExtendedDynamicState3.enabled && !hasStaticTessellationDomainOrigin &&
+            !hasStaticProvokingVertexMode && !hasStaticRasterizationStream && !isPowerVR);
 
     // Older Samsung drivers with version < 24.0.0 have a bug in imageless framebuffer support.
     const bool isSamsungDriverWithImagelessFramebufferBug =
@@ -6862,34 +7071,52 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
                             mFeatures.supportsPipelineBinary.enabled &&
                                 mFeatures.allowPipelineBinariesForTesting.enabled);
 
+    // A pipeline linked from graphics pipeline libraries is created from the libraries, which are
+    // themselves created from stored binaries.  Whether the linked pipeline's own binaries are
+    // worth storing too varies by vendor:
+    //
+    // - Some drivers give no binaries for linked pipelines.
+    // - Some give a linked pipeline the key of the shaders library it links, so its lookup finds
+    //   the library's entry, and reads it a second time.
+    // - Some give every linked pipeline the same placeholder key.
+    // - Qualcomm does much of its compiling when linking, and gives linked pipelines binaries of
+    //   their own.  Creating a linked pipeline without them is far slower than with them.
+    //
+    // So only on Qualcomm are linked pipelines looked up and stored.  Elsewhere they are linked
+    // from the libraries directly.
+    ANGLE_FEATURE_CONDITION(&mFeatures, cachePipelineBinariesForLinkedPipelines,
+                            isQualcommProprietary);
+
     // To avoid memory bloating due to using pipeline caches per program, the pipeline cache in the
     // renderer can be used.
+    // Also explicitly prefer the global cache (otherwise, it will be used implicitly):
+    // - when warm up is disabled - program's cache will be empty at draw time, in which case using
+    //   global cache is better.
+    // - when skipping serialization - to avoid creating per program caches unnecessarily.
     ANGLE_FEATURE_CONDITION(&mFeatures, preferGlobalPipelineCache,
-                            isNvidia || (isAMD && !isRADV) || isSamsung || isQualcommProprietary);
+                            !mFeatures.warmUpPipelineCacheAtLink.enabled ||
+                                mFeatures.skipPipelineCacheSerialization.enabled || isNvidia ||
+                                (isAMD && !isRADV) || isSamsung || isQualcommProprietary);
 
     // Whether the pipeline caches should merge into the global pipeline cache.  This should only be
     // enabled on platforms if:
     //
-    // - preferGlobalPipelineCache is not enabled
-    // - VK_EXT_graphics_pipeline_library is not supported.  In that case, only the program's cache
-    //   used during warm up is merged into the global cache for later monolithic pipeline creation.
+    // - allowProgramPipelineCache() is true
     // - VK_EXT_graphics_pipeline_library is supported, monolithic pipelines are preferred, and the
     //   driver is able to reuse blobs from partial pipelines when creating monolithic pipelines.
     ANGLE_FEATURE_CONDITION(&mFeatures, mergeProgramPipelineCachesToGlobalCache,
-                            !mFeatures.preferGlobalPipelineCache.enabled &&
-                                (!mFeatures.supportsGraphicsPipelineLibrary.enabled ||
-                                 (mFeatures.preferMonolithicPipelinesOverLibraries.enabled &&
-                                  libraryBlobsAreReusedByMonolithicPipelines)));
+                            allowProgramPipelineCache() &&
+                                mFeatures.supportsGraphicsPipelineLibrary.enabled &&
+                                mFeatures.preferMonolithicPipelinesOverLibraries.enabled &&
+                                libraryBlobsAreReusedByMonolithicPipelines);
 
     // Whether all accesses to pipeline cache need to be externally synchronized. This should only
     // be enabled on platforms if:
     //
     // - mergeProgramPipelineCachesToGlobalCache is enabled
-    // - preferMonolithicPipelinesOverLibraries is enabled
     // - stale nvidia drivers
     ANGLE_FEATURE_CONDITION(&mFeatures, externallySynchronizePipelineCacheAccess,
                             mFeatures.mergeProgramPipelineCachesToGlobalCache.enabled ||
-                                mFeatures.preferMonolithicPipelinesOverLibraries.enabled ||
                                 (isNvidia && driverVersion < angle::VersionTriple(441, 0, 0)));
 
     ANGLE_FEATURE_CONDITION(&mFeatures, enableAsyncPipelineCacheCompression, true);
@@ -6899,25 +7126,26 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
     // after it.
     ANGLE_FEATURE_CONDITION(&mFeatures, enableExtraSubmitFence, false);
 
-    // Sync monolithic pipelines to the blob cache occasionally on platforms that would benefit from
-    // it:
+    // Sync global pipeline cache to the blob cache occasionally on platforms that would benefit
+    // from it:
     //
-    // - VK_EXT_graphics_pipeline_library is not supported, and the program cache is not warmed up:
-    //   If the pipeline cache is being warmed up at link time, the blobs corresponding to each
-    //   program is individually retrieved and stored in the blob cache already.
+    // - the program pipeline cache use is not allowed (only allowed when warmed up):
+    //   If the program pipeline cache is being warmed up at link time, the blobs corresponding to
+    //   each program is individually retrieved and stored in the blob cache already.
     // - VK_EXT_graphics_pipeline_library is supported, but monolithic pipelines are still
     //   preferred, and the cost of syncing the large cache is acceptable.
+    // - preferPipelineBinaries is not enabled.  With it, each pipeline's binaries are stored in the
+    //   blob cache under its own key, so syncing a large monolithic blob is redundant.
     //
-    // Otherwise monolithic pipelines are recreated on every run.
-    const bool hasNoPipelineWarmUp = !mFeatures.supportsGraphicsPipelineLibrary.enabled &&
-                                     !mFeatures.warmUpPipelineCacheAtLink.enabled;
+    // Otherwise global pipeline cache is recreated on every run.
     const bool canSyncLargeMonolithicCache =
         mFeatures.supportsGraphicsPipelineLibrary.enabled &&
         mFeatures.preferMonolithicPipelinesOverLibraries.enabled &&
         (!IsAndroid() || mFeatures.enableAsyncPipelineCacheCompression.enabled);
-    ANGLE_FEATURE_CONDITION(&mFeatures, syncMonolithicPipelinesToBlobCache,
+    ANGLE_FEATURE_CONDITION(&mFeatures, syncGlobalPipelineCacheToBlobCache,
                             !mFeatures.skipPipelineCacheSerialization.enabled &&
-                                (hasNoPipelineWarmUp || canSyncLargeMonolithicCache));
+                                !mFeatures.preferPipelineBinaries.enabled &&
+                                (!allowProgramPipelineCache() || canSyncLargeMonolithicCache));
 
     // Enable the feature on Samsung by default, because it has big blob cache.
     ANGLE_FEATURE_CONDITION(&mFeatures, useDualPipelineBlobCacheSlots, isSamsung);
@@ -7075,13 +7303,10 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
     // VkEvent instead of GPU overhead associated with vkCmdResetEvent.
     ANGLE_FEATURE_CONDITION(&mFeatures, recycleVkEvent, isSwiftShader);
 
-    // Disabled on older Nvidia drivers due to a bug with attachment location mapping, resulting in
-    // incorrect rendering in the presence of gaps in locations.  http://anglebug.com/372883691.
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsDynamicRenderingLocalRead,
         mFeatures.supportsDynamicRendering.enabled &&
-            mDynamicRenderingLocalReadFeatures.dynamicRenderingLocalRead == VK_TRUE &&
-            !(isNvidia && driverVersion < angle::VersionTriple(596, 8, 0)));
+            mDynamicRenderingLocalReadFeatures.dynamicRenderingLocalRead == VK_TRUE);
 
     // Using dynamic rendering when VK_KHR_dynamic_rendering_local_read is available, because that's
     // needed for framebuffer fetch, MSRTT and advanced blend emulation.
@@ -7090,12 +7315,8 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
     // dynamic rendering.  If only version 1 is exposed, it's not sacrificied for dynamic rendering
     // and render pass objects are continued to be used.
     //
-    // Using dynamic rendering when emulating GL_EXT_multisampled_render_to_texture is
-    // supported. Except for SwiftShader, which crashes when binding non-attachment textures as
-    // input attachments.
-    //
     // Use of dynamic rendering is disabled on ARM due to driver bugs
-    // (http://issuetracker.google.com/356051947, http://issuetracker.google.com/575550012).
+    // (http://issuetracker.google.com/356051947).
     //
     // Use of dynamic rendering is disabled on older Qualcomm drivers due to driver bugs
     // (http://crbug.com/415738891).
@@ -7109,7 +7330,7 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
         &mFeatures, preferDynamicRendering,
         mFeatures.supportsDynamicRendering.enabled &&
             mFeatures.supportsDynamicRenderingLocalRead.enabled && !hasLegacyDitheringV1 &&
-            !isSwiftShader && !isARM &&
+            !(isARMProprietary && driverVersion < angle::VersionTriple(52, 0, 0)) &&
             !(isQualcommProprietary && driverVersion < angle::VersionTriple(512, 801, 0)) &&
             !isPowerVR);
 
@@ -7161,11 +7382,6 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
     ANGLE_FEATURE_CONDITION(
         &mFeatures, supportsAstcHdr3dTextures,
         mFeatures.supportsTextureCompressionAstcHdr.enabled && CanSupportAstcHdr3D(this));
-
-    // http://anglebug.com/42264006
-    // GL_EXT_clip_cull_distance also adds features to geometry and tessellation shaders, which are
-    // currently disabled.
-    ANGLE_FEATURE_CONDITION(&mFeatures, supportsClipCullDistanceInGSAndTS, false);
 
     // http://anglebug.com/442950569
     // feature is currently experimental (i.e. dont default enable even if device supports it)
@@ -7436,7 +7652,8 @@ angle::Result Renderer::initPipelineCache(vk::ErrorContext *context,
                                           bool *success)
 {
     angle::MemoryBuffer initialData;
-    if (!mFeatures.disablePipelineCacheLoadForTesting.enabled)
+    if (!mFeatures.disablePipelineCacheLoadForTesting.enabled &&
+        !mFeatures.preferPipelineBinaries.enabled)
     {
         ANGLE_TRY(GetAndDecompressPipelineCacheVk(context, mGlobalOps, &initialData, success));
     }
@@ -7513,7 +7730,7 @@ angle::Result Renderer::getPipelineCache(vk::ErrorContext *context,
             ? &mPipelineCacheMutex
             : nullptr;
 
-    pipelineCacheOut->init(&mPipelineCache, pipelineCacheMutex);
+    pipelineCacheOut->init(&mPipelineCache, &mPipelineBinariesCache, pipelineCacheMutex);
     return angle::Result::Continue;
 }
 
@@ -7604,7 +7821,7 @@ angle::Result Renderer::getLockedPipelineCacheDataIfNew(vk::ErrorContext *contex
     mPipelineCacheMutex.assertLocked();
 
     vk::PipelineCacheAccess globalCache;
-    globalCache.init(&mPipelineCache, nullptr);
+    globalCache.init(&mPipelineCache, &mPipelineBinariesCache, nullptr);
 
     ANGLE_VK_TRY(context, globalCache.getCacheData(context, pipelineCacheSizeOut, nullptr));
 
@@ -7651,7 +7868,7 @@ angle::Result Renderer::syncPipelineCacheVk(const gl::Context *contextGL)
     }
     ASSERT(mPipelineCache.valid());
 
-    if (!mFeatures.syncMonolithicPipelinesToBlobCache.enabled)
+    if (!mFeatures.syncGlobalPipelineCacheToBlobCache.enabled)
     {
         return angle::Result::Continue;
     }
@@ -7991,22 +8208,19 @@ void Renderer::setGlobalDebugAnnotator(bool *installedAnnotatorOut)
 void Renderer::reloadVolkIfNeeded() const
 {
 #if defined(ANGLE_SHARED_LIBVULKAN)
-    // Volk tracks the currently loaded VkInstance/VkDevice and function pointers in unprotected
-    // global variables, and sets loadedInstance/loadedDevice before populating the function
-    // pointers. Protect the check and reload with a static mutex so concurrent threads (e.g. during
-    // eglMakeCurrent) do not race on Volk globals or observe partially loaded entry points.
-    static angle::base::NoDestructor<angle::SimpleMutex> sVolkMutex;
-    std::unique_lock<angle::SimpleMutex> lock(*sVolkMutex);
+    // Volk sets loadedInstance/loadedDevice before populating the function pointers, so the check
+    // and the reload must be done under the same lock.
+    ScopedVolkLock volk;
 
-    if ((mInstance != VK_NULL_HANDLE) && (volkGetLoadedInstance() != mInstance))
+    if ((mInstance != VK_NULL_HANDLE) && !volk.isInstanceLoaded(mInstance))
     {
-        VK_CALL(volkLoadInstance, mInstance);
+        volk.loadInstance(mInstance);
         initializeInstanceExtensionEntryPointsFromCore();
     }
 
-    if ((mDevice != VK_NULL_HANDLE) && (volkGetLoadedDevice() != mDevice))
+    if ((mDevice != VK_NULL_HANDLE) && !volk.isDeviceLoaded(mDevice))
     {
-        VK_CALL(volkLoadDevice, mDevice);
+        volk.loadDevice(mDevice);
         initializeDeviceExtensionEntryPointsFromCore();
     }
 #endif  // defined(ANGLE_SHARED_LIBVULKAN)
@@ -8385,26 +8599,55 @@ const char *Renderer::GetVulkanObjectTypeName(VkObjectType type)
     return GetVkObjectTypeName(type);
 }
 
+// class MemoryPoolArray implementation
+void MemoryPoolArray::destroy(const Allocator &allocator)
+{
+    std::unique_lock<angle::SimpleMutex> lock(mMutex);
+    mInitializedMask.store(0, std::memory_order_relaxed);
+    for (Pool &pool : mPools)
+    {
+        pool.destroy(allocator);
+    }
+}
+
+VkResult MemoryPoolArray::getPool(const Allocator &allocator,
+                                  uint32_t memoryTypeIndex,
+                                  size_t maxBlockCount,
+                                  VkDeviceSize blockSize,
+                                  VmaPool *poolOut)
+{
+    ASSERT(memoryTypeIndex < VK_MAX_MEMORY_TYPES);
+    const uint32_t memoryTypeBit = angle::Bit<uint32_t>(memoryTypeIndex);
+
+    // Fast path: once initialized, the pool handle is immutable until destroy().
+    if (ANGLE_LIKELY((mInitializedMask.load(std::memory_order_acquire) & memoryTypeBit) != 0))
+    {
+        ASSERT(mPools[memoryTypeIndex].valid());
+        *poolOut = mPools[memoryTypeIndex].getHandle();
+        return VK_SUCCESS;
+    }
+
+    std::unique_lock<angle::SimpleMutex> lock(mMutex);
+    Pool &pool = mPools[memoryTypeIndex];
+    if (!pool.valid())
+    {
+        VK_RESULT_TRY(pool.init(allocator, memoryTypeIndex, maxBlockCount, blockSize));
+        mInitializedMask.fetch_or(memoryTypeBit, std::memory_order_release);
+    }
+
+    *poolOut = pool.getHandle();
+    return VK_SUCCESS;
+}
+
+// class ImageMemorySuballocator implementation
 ImageMemorySuballocator::ImageMemorySuballocator() {}
 ImageMemorySuballocator::~ImageMemorySuballocator() {}
 
 void ImageMemorySuballocator::destroy(Renderer *renderer)
 {
     const Allocator &allocator = renderer->getAllocator();
-    for (auto &pool : mInitMemoryPools)
-    {
-        if (pool.valid())
-        {
-            pool.destroy(allocator);
-        }
-    }
-    for (auto &pool : mDefaultMemoryPools)
-    {
-        if (pool.valid())
-        {
-            pool.destroy(allocator);
-        }
-    }
+    mInitMemoryPools.destroy(allocator);
+    mDefaultMemoryPools.destroy(allocator);
 }
 
 VkResult ImageMemorySuballocator::allocateAndBindMemory(
@@ -8473,14 +8716,14 @@ VkResult ImageMemorySuballocator::allocateAndBindMemory(
         // Try allocating on the initial pools that would allocate a smaller block size (unless the
         // allocation is too large for it). If the allocation was unsuccessful, retry on the default
         // pools with the default block size.
-        Pool *selectedPool;
+        VmaPool selectedPool = VK_NULL_HANDLE;
         if (memoryRequirements->size <= getInitialPoolBlockSize(renderer, poolMemoryTypeIndex))
         {
             VK_RESULT_TRY(getInitMemoryPool(renderer, poolMemoryTypeIndex, &selectedPool));
-            ASSERT(selectedPool != nullptr);
+            ASSERT(selectedPool != VK_NULL_HANDLE);
             result = vma::AllocateAndBindMemoryForImageFromPool(
-                allocator.getHandle(), &image->mHandle, selectedPool->getHandle(),
-                &allocationOut->mHandle, memoryTypeIndexOut, sizeOut);
+                allocator.getHandle(), &image->mHandle, selectedPool, &allocationOut->mHandle,
+                memoryTypeIndexOut, sizeOut);
         }
         else
         {
@@ -8490,10 +8733,10 @@ VkResult ImageMemorySuballocator::allocateAndBindMemory(
         if (result != VK_SUCCESS)
         {
             VK_RESULT_TRY(getDefaultMemoryPool(renderer, poolMemoryTypeIndex, &selectedPool));
-            ASSERT(selectedPool != nullptr);
+            ASSERT(selectedPool != VK_NULL_HANDLE);
             result = vma::AllocateAndBindMemoryForImageFromPool(
-                allocator.getHandle(), &image->mHandle, selectedPool->getHandle(),
-                &allocationOut->mHandle, memoryTypeIndexOut, sizeOut);
+                allocator.getHandle(), &image->mHandle, selectedPool, &allocationOut->mHandle,
+                memoryTypeIndexOut, sizeOut);
         }
 
         // In case allocation fails due to running out of device memory, but the device-local bit
@@ -8505,10 +8748,10 @@ VkResult ImageMemorySuballocator::allocateAndBindMemory(
                 allocator.getHandle(), imageCreateInfo, requiredFlags, requiredFlags,
                 memoryTypeBits, allocateDedicatedMemory, &poolMemoryTypeIndex));
             VK_RESULT_TRY(getDefaultMemoryPool(renderer, poolMemoryTypeIndex, &selectedPool));
-            ASSERT(selectedPool != nullptr);
+            ASSERT(selectedPool != VK_NULL_HANDLE);
             result = vma::AllocateAndBindMemoryForImageFromPool(
-                allocator.getHandle(), &image->mHandle, selectedPool->getHandle(),
-                &allocationOut->mHandle, memoryTypeIndexOut, sizeOut);
+                allocator.getHandle(), &image->mHandle, selectedPool, &allocationOut->mHandle,
+                memoryTypeIndexOut, sizeOut);
         }
     }
 
@@ -8552,45 +8795,27 @@ VkResult ImageMemorySuballocator::mapMemoryAndInitWithNonZeroValue(Renderer *ren
     return VK_SUCCESS;
 }
 
-VkResult ImageMemorySuballocator::getMemoryPoolImpl(
-    Renderer *renderer,
-    std::array<Pool, VK_MAX_MEMORY_TYPES> &poolGroup,
-    size_t maxBlockCount,
-    VkDeviceSize blockSize,
-    uint32_t poolMemoryTypeIndex,
-    Pool **poolOut)
-{
-    Pool &pool = poolGroup[poolMemoryTypeIndex];
-    if (!pool.valid())
-    {
-        VK_RESULT_TRY(
-            pool.init(renderer->getAllocator(), poolMemoryTypeIndex, maxBlockCount, blockSize));
-    }
-
-    *poolOut = &pool;
-    return VK_SUCCESS;
-}
-
 VkResult ImageMemorySuballocator::getInitMemoryPool(Renderer *renderer,
                                                     uint32_t poolMemoryTypeIndex,
-                                                    Pool **poolOut)
+                                                    VmaPool *poolOut)
 {
-    return getMemoryPoolImpl(renderer, mInitMemoryPools, 1,
-                             getInitialPoolBlockSize(renderer, poolMemoryTypeIndex),
-                             poolMemoryTypeIndex, poolOut);
+    return mInitMemoryPools.getPool(renderer->getAllocator(), poolMemoryTypeIndex, 1,
+                                    getInitialPoolBlockSize(renderer, poolMemoryTypeIndex),
+                                    poolOut);
 }
 
 VkResult ImageMemorySuballocator::getDefaultMemoryPool(Renderer *renderer,
                                                        uint32_t poolMemoryTypeIndex,
-                                                       Pool **poolOut)
+                                                       VmaPool *poolOut)
 {
-    return getMemoryPoolImpl(renderer, mDefaultMemoryPools, SIZE_MAX,
-                             getDefaultPoolBlockSize(renderer), poolMemoryTypeIndex, poolOut);
+    return mDefaultMemoryPools.getPool(renderer->getAllocator(), poolMemoryTypeIndex, SIZE_MAX,
+                                       getDefaultPoolBlockSize(renderer), poolOut);
 }
 
-bool ImageMemorySuballocator::needsDedicatedMemory(VkDeviceSize size) const
+bool ImageMemorySuballocator::needsDedicatedMemory(Renderer *renderer, VkDeviceSize size) const
 {
-    return size >= kImageSizeThresholdForDedicatedMemoryAllocation;
+    // Like VMA's default pools, images over half a block get dedicated memory to avoid waste.
+    return size > getDefaultPoolBlockSize(renderer) / 2;
 }
 
 VkDeviceSize ImageMemorySuballocator::getInitialPoolBlockSize(Renderer *renderer,
@@ -8599,7 +8824,7 @@ VkDeviceSize ImageMemorySuballocator::getInitialPoolBlockSize(Renderer *renderer
     return renderer->getPreferredInitialImageBlockSize(poolMemoryTypeIndex);
 }
 
-VkDeviceSize ImageMemorySuballocator::getDefaultPoolBlockSize(Renderer *renderer)
+VkDeviceSize ImageMemorySuballocator::getDefaultPoolBlockSize(Renderer *renderer) const
 {
     return renderer->getPreferredLargeHeapBlockSize();
 }

@@ -47,8 +47,8 @@ template <typename T>
 struct IsSpanImpl : std::false_type
 {};
 
-template <typename T>
-struct IsSpanImpl<Span<T>> : std::true_type
+template <typename T, size_t Extent, typename InternalPtr>
+struct IsSpanImpl<Span<T, Extent, InternalPtr>> : std::true_type
 {};
 
 template <typename T>
@@ -316,6 +316,17 @@ class Span
     {
         CHECK(offset <= size());
         return std::make_pair(first(offset), subspan(offset));
+    }
+
+    // Returns a span over the first `count` elements and removes them from this span, which
+    // must have a dynamic extent. `count` must not exceed `size()`.
+    // (Not in `std::`; matches `base::span::take_first()`.)
+    template <size_t E = Extent, typename = std::enable_if_t<E == dynamic_extent>>
+    constexpr Span<T, dynamic_extent> take_first(size_t count)
+    {
+        Span<T, dynamic_extent> taken = first(count);
+        *this                         = subspan(count);
+        return taken;
     }
 
     // [span.sub], span subviews

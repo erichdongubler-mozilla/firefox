@@ -148,6 +148,9 @@ struct TLSData
 {
     angle::UnlockedTailCall unlockedTailCall;
     Error errorScratchSpace;
+#if defined(ANGLE_ENABLE_ASSERTS)
+    uint32_t displayRefCount = 0;
+#endif
 
     TLSData();
 };
@@ -1212,6 +1215,74 @@ Error ThreadSafeDisplay::destroySurface(Surface *surface)
     return destroySurfaceImpl(surface);
 }
 
+ScopedImageRef ThreadSafeDisplay::getImageRef(egl::ImageID imageID) const
+{
+    return mState.imageMap.getImageRef(this, imageID);
+}
+
+Error ThreadSafeDisplay::validateImageClientBuffer(const gl::Context *context,
+                                                   EGLenum target,
+                                                   EGLClientBuffer clientBuffer,
+                                                   const egl::AttributeMap &attribs) const
+{
+    return mThreadSafeImpl->validateImageClientBuffer(context, target, clientBuffer, attribs);
+}
+
+Image *ThreadSafeDisplay::removeImage(egl::ImageID imageID)
+{
+    return mState.imageMap.removeImage(imageID);
+}
+
+void ThreadSafeDisplay::releaseImage(Image *image) const
+{
+    if (image != nullptr && image->releaseRef())
+    {
+        // Need AddRefLock because there may be ContextMutex destruction.
+        ScopedContextMutexAddRefLock lock(image->getContextMutex());
+        image->destroy(this);
+    }
+}
+
+void ThreadSafeDisplay::releaseImageHandle(egl::ImageID imageID) const
+{
+    mState.imageMap.releaseHandle(imageID);
+}
+
+Error ThreadSafeDisplay::createStream(const AttributeMap &attribs, Stream **outStream)
+{
+    ASSERT(isInitialized());
+    ASSERT(outStream != nullptr);
+
+    Stream *stream = new Stream(this, attribs);
+
+    // Hand the handle out before publishing the stream: once it is in the set, another thread
+    // may remove and destroy it.
+    *outStream = stream;
+    mStreamSet.insert(stream);
+
+    return NoError();
+}
+
+ScopedStreamRef ThreadSafeDisplay::getStreamRef(Stream *stream) const
+{
+    return mStreamSet.getStreamRef(this, stream);
+}
+
+Stream *ThreadSafeDisplay::removeStream(Stream *stream)
+{
+    return mStreamSet.removeStream(stream);
+}
+
+void ThreadSafeDisplay::releaseStream(Stream *stream) const
+{
+    if (stream != nullptr && stream->releaseRef())
+    {
+        // Need AddRefLock because there may be ContextMutex destruction.
+        ScopedContextMutexAddRefLock lock(stream->getContextMutex());
+        stream->destroy(this);
+    }
+}
+
 void ThreadSafeDisplay::releaseSync(Sync *sync)
 {
     mSyncSet.releaseSync(this, sync);
@@ -1220,11 +1291,6 @@ void ThreadSafeDisplay::releaseSync(Sync *sync)
 Sync *ThreadSafeDisplay::removeSync(egl::SyncID syncID)
 {
     return mSyncSet.removeSync(syncID);
-}
-
-void ThreadSafeDisplay::destroySync(Sync *sync)
-{
-    mSyncSet.releaseSync(this, sync);
 }
 
 Error ThreadSafeDisplay::createSync(const gl::Context *currentContext,
@@ -1245,31 +1311,41 @@ Error ThreadSafeDisplay::createSync(const gl::Context *currentContext,
 Error ThreadSafeDisplay::restoreLostDevice() const
 {
     // If reset notifications have been requested, application must delete all contexts first
-    const bool noResetNotificationRequested = mState.contextMap.forEach(
-        [](gl::Context *context) { return !context->isResetNotificationEnabled(); });
-    if (!noResetNotificationRequested)
+    if (mState.contextMap.isResetNotificationEnabled())
     {
         return egl::Error(EGL_CONTEXT_LOST);
     }
     return mThreadSafeImpl->restoreLostDevice(this);
 }
 
-const gl::Context *ThreadSafeDisplay::getContext(gl::ContextID contextID) const
-{
-    return mState.contextMap.find(contextID);
-}
-
-gl::Context *ThreadSafeDisplay::getContext(gl::ContextID contextID)
-{
-    return mState.contextMap.find(contextID);
-}
-
 bool ThreadSafeDisplay::isValidContext(const gl::ContextID contextID) const
 {
-    return getContext(contextID) != nullptr;
+    return mState.contextMap.find(contextID) != nullptr;
 }
 
-void ThreadSafeDisplay::onPendingInternalCleanup() const
+ScopedContextRef ThreadSafeDisplay::getContextRef(gl::ContextID contextID) const
+{
+    // Looking up a context does not modify the display, but the returned ScopedContextRef releases
+    // the context through ThreadSafeDisplay::releaseContextRef(), which may.
+    return mState.contextMap.getContextRef(const_cast<ThreadSafeDisplay *>(this), contextID);
+}
+
+Error ThreadSafeDisplay::releaseContextRef(gl::Context *context)
+{
+    if (!mState.contextMap.releaseRef(context))
+    {
+        return NoError();
+    }
+
+    // That was the last reference to a destroyed context, which is therefore not current on any
+    // thread.  The context was removed from the context map, so no other thread can access it
+    // anymore.
+    // Need AddRefLock because there may be ContextMutex destruction.
+    ScopedContextMutexAddRefLock lock(context->getContextMutex());
+    return destroyContextImpl(context);
+}
+
+void ThreadSafeDisplay::runPendingInternalCleanup() const
 {
     if (mPendingInternalCleanup.exchange(false, std::memory_order_acq_rel))
     {
@@ -1406,27 +1482,16 @@ Display::Display(EGLenum platform, EGLNativeDisplayType displayId, Device *eglDe
       mImplementation(nullptr),
       mGPUSwitchedBinding(this, kGPUSwitchedSubjectIndex),
       mAttributeMap(),
-      mConfigSet(),
-      mStreamSet(),
-      mInvalidContextMap(),
-      mInvalidImageMap(),
-      mInvalidStreamSet(),
       mCaps(),
-      mDisplayExtensionString(),
-      mVendorString(),
-      mVersionString(),
       mDevice(eglDevice),
       mSurface(nullptr),
       mPlatform(platform),
       mManagersMutex(nullptr),
       mTextureManager(nullptr),
       mSemaphoreManager(nullptr),
-      mBlobCache(gl::kDefaultMaxProgramCacheMemoryBytes),
-      mMemoryProgramCache(mBlobCache),
       mMemoryShaderCache(mBlobCache),
       mGlobalTextureShareGroupUsers(0),
-      mGlobalSemaphoreShareGroupUsers(0),
-      mImageHandleAllocator(gl::IMPLEMENTATION_MAX_OBJECT_HANDLES)
+      mGlobalSemaphoreShareGroupUsers(0)
 {}
 
 Display::~Display()
@@ -1470,7 +1535,7 @@ void Display::onSubjectStateChange(angle::SubjectIndex index, angle::SubjectMess
 {
     ASSERT(index == kGPUSwitchedSubjectIndex);
     ASSERT(message == angle::SubjectMessage::SubjectChanged);
-    mState.contextMap.forEach([](gl::Context *context) { context->onGPUSwitch(); });
+    mState.contextMap.onGPUSwitch();
 }
 
 void Display::setupDisplayPlatform(rx::DisplayImpl *impl)
@@ -1567,17 +1632,6 @@ Error Display::initialize()
     MaybeInitializePerfetto();
 #endif
 
-    ASSERT(mImplementation != nullptr);
-    mImplementation->setBlobCache(&mBlobCache);
-
-    // Enable shader caching if debug layers are turned on. This allows us to test that shaders are
-    // properly saved & restored on all platforms. The cache won't allocate space until it's used
-    // and will be ignored entirely if the application / system sets it's own cache functions.
-    if (rx::ShouldUseDebugLayers(mAttributeMap))
-    {
-        mBlobCache.resize(1024 * 1024);
-    }
-
     gl::InitializeDebugMutexIfNeeded();
 
     angle::SetGlobalDebugAnnotator();
@@ -1587,6 +1641,17 @@ Error Display::initialize()
     if (isInitialized())
     {
         return NoError();
+    }
+
+    ASSERT(mImplementation != nullptr);
+    mImplementation->setBlobCache(&mBlobCache);
+
+    // Enable shader caching if debug layers are turned on. This allows us to test that shaders are
+    // properly saved & restored on all platforms. The cache won't allocate space until it's used
+    // and will be ignored entirely if the application / system sets it's own cache functions.
+    if (rx::ShouldUseDebugLayers(mAttributeMap))
+    {
+        mBlobCache.resize(1024 * 1024);
     }
 
     Error error = mImplementation->initialize(this);
@@ -1630,6 +1695,7 @@ Error Display::initialize()
     initVendorString();
     initVersionString();
     initClientAPIString();
+    initRendererString();
 
     // Populate the Display's EGLDeviceEXT if the Display wasn't created using one
     if (mPlatform == EGL_PLATFORM_DEVICE_EXT)
@@ -1678,34 +1744,11 @@ Error Display::initialize()
 
 Error Display::destroyInvalidEglObjects()
 {
-    // Destroy invalid EGL objects
-    // Note that we don't need to lock mState.contextMapMutex here.
-    // Write and read access to mInvalidContextMap are coming from
-    // EGL_Terminate, EGL_ReleaseThread, ThreadCleanupCallBACK.
-    // Those functions are protected by egl global lock,
-    // so there is no race condition on mInvalidContextMap.
-    for (gl::Context *context : mInvalidContextMap.extractAll())
-    {
-        ASSERT(!context->isReferenced());
-        // eglReleaseThread() may call to this method when there are still Contexts, that may
-        // potentially acces shared state of the "context".
-        // Need AddRefLock because there may be ContextMutex destruction.
-        ScopedContextMutexAddRefLock lock(context->getContextMutex());
-        context->setIsDestroyed();
-        std::unique_ptr<gl::Context> uniqueContextPtr(context);
-        releaseDisplayShareGroupResource(*uniqueContextPtr);
-        ANGLE_TRY(uniqueContextPtr->onDestroy(this));
-    }
+    ANGLE_TRY(mState.contextMap.destroyAllInvalidContexts(this));
 
-    while (!mInvalidImageMap.empty())
-    {
-        destroyImageImpl(mInvalidImageMap.begin()->second, &mInvalidImageMap);
-    }
+    mState.imageMap.destroyAllInvalidImages(this);
 
-    while (!mInvalidStreamSet.empty())
-    {
-        destroyStreamImpl(*mInvalidStreamSet.begin(), &mInvalidStreamSet);
-    }
+    mStreamSet.destroyAllInvalidStreams(this);
 
     ANGLE_TRY(mState.surfaceMap.destroyAllInvalidSurfaces(this));
 
@@ -1770,17 +1813,15 @@ Error Display::terminate(Thread *thread, TerminateReason terminateReason)
     // away would only result in a decRef. We instead cache such invalid objects and use other
     // EGL entrypoints like eglReleaseThread or thread exit events (on the Android platform) to
     // perform the necessary cleanup.
-    mInvalidImageMap.insert(mImageMap.begin(), mImageMap.end());
-    mImageMap.clear();
+    mState.imageMap.invalidateAll();
 
-    mInvalidStreamSet.insert(mStreamSet.begin(), mStreamSet.end());
-    mStreamSet.clear();
+    mStreamSet.invalidateAll();
 
     mState.surfaceMap.invalidateAll();
 
     mSyncSet.invalidateAllSyncs();
 
-    mState.contextMap.pruneUnreferenced(&mInvalidContextMap);
+    mState.contextMap.invalidateUnreferenced();
 
     if (!mState.contextMap.empty())
     {
@@ -1812,10 +1853,6 @@ Error Display::terminate(Thread *thread, TerminateReason terminateReason)
         // We also shouldn't set it to null in case eglInitialize() is called again later
         SafeDelete(mDevice);
     }
-
-    // Before tearing down the backend device, ensure all deferred operations are run.  It is not
-    // possible to defer them beyond this point.
-    GetCurrentThreadUnlockedTailCall()->run(nullptr);
 
     mImplementation->terminate();
 
@@ -1867,12 +1904,12 @@ void Display::onUnlockMutex()
     }
 }
 
-std::vector<const Config *> Display::getConfigs(const egl::AttributeMap &attribs) const
+std::vector<const Config *> ThreadSafeDisplay::getConfigs(const egl::AttributeMap &attribs) const
 {
     return mConfigSet.filter(attribs);
 }
 
-std::vector<const Config *> Display::chooseConfig(const egl::AttributeMap &attribs) const
+std::vector<const Config *> ThreadSafeDisplay::chooseConfig(const egl::AttributeMap &attribs) const
 {
     egl::AttributeMap attribsWithDefaults = AttributeMap();
 
@@ -2025,11 +2062,11 @@ Error Display::createPixmapSurface(const Config *configuration,
     return NoError();
 }
 
-Error Display::createImage(const gl::Context *context,
-                           EGLenum target,
-                           EGLClientBuffer buffer,
-                           const AttributeMap &attribs,
-                           Image **outImage)
+Error ThreadSafeDisplay::createImage(const gl::Context *context,
+                                     EGLenum target,
+                                     EGLClientBuffer buffer,
+                                     const AttributeMap &attribs,
+                                     egl::ImageID *outImageID)
 {
     ASSERT(isInitialized());
 
@@ -2039,10 +2076,12 @@ Error Display::createImage(const gl::Context *context,
     }
 
     ImageID id;
-    if (!mImageHandleAllocator.allocate(&id.value))
+    if (!mState.imageMap.allocateHandle(&id))
     {
         return Error(EGL_BAD_ALLOC, gl::err::kHandleExhaustion);
     }
+
+    Display *display = static_cast<Display *>(this);
 
     egl::ImageSibling *sibling = nullptr;
     if (IsTextureTarget(target))
@@ -2058,7 +2097,8 @@ Error Display::createImage(const gl::Context *context,
     }
     else if (IsExternalImageTarget(target))
     {
-        sibling = new ExternalImageSibling(mImplementation, context, target, buffer, attribs);
+        sibling =
+            new ExternalImageSibling(display->mImplementation, context, target, buffer, attribs);
     }
     else
     {
@@ -2067,32 +2107,13 @@ Error Display::createImage(const gl::Context *context,
     ASSERT(sibling != nullptr);
 
     angle::UniqueObjectPointer<Image, Display> imagePtr(
-        new Image(mImplementation, id, context, target, sibling, attribs), this);
-    ANGLE_TRY(imagePtr->initialize(this, context));
+        new Image(display->mImplementation, id, context, target, sibling, attribs), display);
+    ANGLE_TRY(imagePtr->initialize(display, context));
 
-    Image *image = imagePtr.release();
-
-    ASSERT(outImage != nullptr);
-    *outImage = image;
-
-    // Add this image to the list of all images and hold a ref to it.
-    image->addRef();
-    mImageMap.insert(std::pair(image->id().value, image));
-
-    return NoError();
-}
-
-Error Display::createStream(const AttributeMap &attribs, Stream **outStream)
-{
-    ASSERT(isInitialized());
-
-    Stream *stream = new Stream(this, attribs);
-
-    ASSERT(stream != nullptr);
-    mStreamSet.insert(stream);
-
-    ASSERT(outStream != nullptr);
-    *outStream = stream;
+    // Add this image to the imageMap and transfer the reference to it.
+    ASSERT(outImageID != nullptr);
+    *outImageID = id;
+    mState.imageMap.insert(id, imagePtr.release());
 
     return NoError();
 }
@@ -2220,6 +2241,16 @@ Error ThreadSafeDisplay::makeCurrent(Thread *thread,
                                      egl::Surface *readSurface,
                                      gl::Context *context)
 {
+    ScopedContextMutexesLock contextLocks(previousContext, context);
+    return makeCurrentLocked(thread, previousContext, drawSurface, readSurface, context);
+}
+
+Error ThreadSafeDisplay::makeCurrentLocked(Thread *thread,
+                                           gl::Context *previousContext,
+                                           egl::Surface *drawSurface,
+                                           egl::Surface *readSurface,
+                                           gl::Context *context)
+{
     if (!isInitialized())
     {
         return NoError();
@@ -2228,24 +2259,33 @@ Error ThreadSafeDisplay::makeCurrent(Thread *thread,
     bool contextChanged = context != previousContext;
     if (previousContext != nullptr && contextChanged)
     {
-        // Need AddRefLock because there may be ContextMutex destruction.
-        ScopedContextMutexAddRefLock lock(previousContext->getContextMutex());
+        previousContext->getContextMutex().assertLocked();
 
-        previousContext->release();
+        previousContext->setIsCurrentOnAnyThread(false);
         thread->setCurrent(nullptr);
 
         auto error = previousContext->unMakeCurrent();
-        if (!previousContext->isReferenced() && previousContext->isDestroyed())
+        // Drop the reference that the thread held while the context was current.  If the context
+        // is destroyed, and that was the last reference, free it, while its ContextMutex is still
+        // locked (and kept alive by the caller).  The previous Context may have been created with
+        // a different Display.
+        ThreadSafeDisplay *previousDisplay = previousContext->getDisplay();
+        if (previousDisplay->mState.contextMap.releaseRef(previousContext))
         {
-            // The previous Context may have been created with a different Display.
-            ThreadSafeDisplay *previousDisplay = previousContext->getDisplay();
-            ANGLE_TRY(previousDisplay->releaseContext(previousContext, thread));
+            ANGLE_TRY(previousDisplay->destroyContextImpl(previousContext));
+        }
+        else if (previousDisplay->mTerminatedByApi.load(std::memory_order_acquire))
+        {
+            previousDisplay->mState.contextMap.invalidateContext(previousContext);
         }
         ANGLE_TRY(error);
     }
 
     {
-        ScopedContextMutexLock lock(context != nullptr ? &context->getContextMutex() : nullptr);
+        if (context != nullptr)
+        {
+            context->getContextMutex().assertLocked();
+        }
 
         thread->setCurrent(context);
         ScopedResetThreadContextOnError resetOnError(thread, contextChanged);
@@ -2257,6 +2297,10 @@ Error ThreadSafeDisplay::makeCurrent(Thread *thread,
             ANGLE_TRY(context->makeCurrent(this, drawSurface, readSurface));
             if (contextChanged)
             {
+                // eglMakeCurrent() validation fails if the context is current on another thread.
+                ASSERT(!context->isCurrentOnAnyThread());
+                context->setIsCurrentOnAnyThread(true);
+                // The thread holds a reference to its current context.
                 context->addRef();
             }
         }
@@ -2272,6 +2316,8 @@ Error ThreadSafeDisplay::makeCurrent(Thread *thread,
     // If eglTerminate() has previously been called and Context was changed, schedule
     // InternalCleanup to invalidate any non-current Contexts, and possibly fully terminate the
     // Display and release all of its resources once the entry point's surface locks are released.
+    // The caller runs it: eglMakeCurrent() in an unlocked tail call, and the entry points that lock
+    // the display before unlocking it (Display::releaseThread() or Display::onUnlockMutex()).
     if (mTerminatedByApi.load(std::memory_order_acquire) && contextChanged)
     {
         mPendingInternalCleanup.store(true, std::memory_order_release);
@@ -2280,47 +2326,22 @@ Error ThreadSafeDisplay::makeCurrent(Thread *thread,
     return NoError();
 }
 
-void Display::destroyImageImpl(Image *image, ImageMap *images)
+Error ThreadSafeDisplay::destroyContextImpl(gl::Context *context)
 {
-    auto iter = images->find(image->id().value);
-    ASSERT(iter != images->end());
-    mImageHandleAllocator.release(image->id().value);
-    {
-        // Need AddRefLock because there may be ContextMutex destruction.
-        ScopedContextMutexAddRefLock lock(image->getContextMutex());
-        iter->second->release(this);
-    }
-    images->erase(iter);
-}
-
-void Display::destroyStreamImpl(Stream *stream, StreamSet *streams)
-{
-    streams->erase(stream);
-    SafeDelete(stream);
-}
-
-// releaseContext must be called with the context being deleted as current.
-// To do that we can only call this in two places, Display::makeCurrent at the point where this
-// context is being made uncurrent and in Display::destroyContext where we make the context current
-// as part of destruction.
-Error ThreadSafeDisplay::releaseContext(gl::Context *context, Thread *thread)
-{
+    ASSERT(context->getRefCount() == 0 && context->isDestroyed());
     // Use scoped_ptr to make sure the context is always freed.
-    std::unique_ptr<gl::Context> uniqueContextPtr = eraseContextImpl(context, &mState.contextMap);
-    releaseDisplayShareGroupResource(*uniqueContextPtr);
-    return uniqueContextPtr->onDestroy(this);
+    std::unique_ptr<gl::Context> uniqueContextPtr(context);
+
+    Error beforeDestroyError = mThreadSafeImpl->beforeDestroyContext(context);
+    static_cast<Display *>(this)->releaseDisplayShareGroupResources(*uniqueContextPtr);
+    Error destroyError = uniqueContextPtr->onDestroy(this);
+    uniqueContextPtr.reset();
+    ANGLE_TRY(mThreadSafeImpl->afterDestroyContext());
+    ANGLE_TRY(beforeDestroyError);
+    return destroyError;
 }
 
-std::unique_ptr<gl::Context> ThreadSafeDisplay::eraseContextImpl(gl::Context *context,
-                                                                 ContextMap *contexts)
-{
-    ASSERT(!context->isReferenced());
-    bool contextFound = contexts->erase(context->id());
-    ASSERT(contextFound);
-    return std::unique_ptr<gl::Context>(context);
-}
-
-void Display::releaseDisplayShareGroupResource(const gl::Context &context)
+void Display::releaseDisplayShareGroupResources(const gl::Context &context)
 {
     if (!context.usingDisplayTextureShareGroup() && !context.usingDisplaySemaphoreShareGroup())
     {
@@ -2362,57 +2383,19 @@ void Display::releaseDisplayShareGroupResource(const gl::Context &context)
     }
 }
 
-Error Display::destroyContext(Thread *thread, gl::Context *context)
+Error Display::destroyContext(gl::Context *context)
 {
-    auto *currentContext     = thread->getContext();
-    auto *currentDrawSurface = thread->getCurrentDrawSurface();
-    auto *currentReadSurface = thread->getCurrentReadSurface();
-
+    if (context == nullptr)
     {
-        ScopedContextMutexLock lock(context->getContextMutex());
-        context->setIsDestroyed();
-
-        // If the context is still current on at least 1 thread, just return since it'll be
-        // released once no threads have it current anymore.
-        if (context->isReferenced())
-        {
-            return NoError();
-        }
+        // The context handle is invalid, which validation catches, unless it is disabled.  The
+        // entry point references a valid context, so another thread cannot free it.
+        return Error(EGL_BAD_CONTEXT, "Invalid context");
     }
 
-    // For external context, we cannot change the current native context, and the API user should
-    // make sure the native context is current.
-    if (context->isExternal())
-    {
-        // Need AddRefLock because there may be ContextMutex destruction.
-        ScopedContextMutexAddRefLock lock(context->getContextMutex());
-        ANGLE_TRY(releaseContext(context, thread));
-    }
-    else
-    {
-        // Keep |currentContext| alive, while releasing |context|.
-        gl::ScopedContextRef scopedContextRef(currentContext);
-
-        // Make the context current, so we can release resources belong to the context, and then
-        // when context is released from the current, it will be destroyed.
-        // TODO(http://anglebug.com/42264840): Don't require a Context to be current in order to
-        // destroy it.
-        ANGLE_TRY(makeCurrent(thread, currentContext, nullptr, nullptr, context));
-        ANGLE_TRY(
-            makeCurrent(thread, context, currentDrawSurface, currentReadSurface, currentContext));
-    }
-
-    return NoError();
-}
-
-void Display::destroyImage(Image *image)
-{
-    return destroyImageImpl(image, &mImageMap);
-}
-
-void Display::destroyStream(Stream *stream)
-{
-    return destroyStreamImpl(stream, &mStreamSet);
+    // If the context is still current on at least 1 thread, or another thread uses it, just return
+    // since it'll be destroyed once no threads reference it anymore.
+    mState.contextMap.markDestroyed(context);
+    return releaseContextRef(context);
 }
 
 bool Display::testDeviceLost()
@@ -2481,19 +2464,9 @@ const Caps &Display::getCaps() const
     return mCaps;
 }
 
-bool Display::isValidConfig(const Config *config) const
+bool ThreadSafeDisplay::isValidConfig(const Config *config) const
 {
     return mConfigSet.contains(config);
-}
-
-bool Display::isValidImage(ImageID imageID) const
-{
-    return getImage(imageID) != nullptr;
-}
-
-bool Display::isValidStream(const Stream *stream) const
-{
-    return mStreamSet.find(const_cast<Stream *>(stream)) != mStreamSet.end();
 }
 
 bool Display::hasExistingWindowSurface(EGLNativeWindowType window)
@@ -2652,6 +2625,9 @@ void Display::initDisplayExtensions()
     // EGL_ANGLE_memory_usage_report is implemented on front end.
     mDisplayExtensions.memoryUsageReportANGLE = true;
 
+    // EGL_ANGLE_query_renderer_strings is implemented on front end.
+    mDisplayExtensions.queryRendererStringsANGLE = true;
+
     mDisplayExtensionString = GenerateExtensionsString(mDisplayExtensions);
 }
 
@@ -2680,14 +2656,6 @@ Error Display::validateClientBuffer(const Config *configuration,
                                     const AttributeMap &attribs) const
 {
     return mImplementation->validateClientBuffer(configuration, buftype, clientBuffer, attribs);
-}
-
-Error Display::validateImageClientBuffer(const gl::Context *context,
-                                         EGLenum target,
-                                         EGLClientBuffer clientBuffer,
-                                         const egl::AttributeMap &attribs) const
-{
-    return mImplementation->validateImageClientBuffer(context, target, clientBuffer, attribs);
 }
 
 Error Display::valdiatePixmap(const Config *config,
@@ -2751,6 +2719,42 @@ void Display::initClientAPIString()
     mClientAPIString = "OpenGL_ES";
 }
 
+void Display::initRendererString()
+{
+    // Match the GL_RENDERER string of non-WebGL contexts, which include the full backend version.
+    mRendererString = generateRendererString(true);
+}
+
+std::string Display::generateRendererString(bool includeFullVersion) const
+{
+    constexpr char kRendererString[]        = "ANGLE_GL_RENDERER";
+    constexpr char kAndroidRendererString[] = "debug.angle.gl_renderer";
+
+    std::string overrideRenderer =
+        angle::GetEnvironmentVarOrAndroidProperty(kRendererString, kAndroidRendererString);
+    if (!overrideRenderer.empty())
+    {
+        return overrideRenderer;
+    }
+
+    std::string vendorString(getBackendVendorString());
+    std::string rendererString(getBackendRendererDescription());
+    std::string versionString(getBackendVersionString(includeFullVersion));
+    // Commas are used as a separator in ANGLE's renderer string, so remove commas from each
+    // element.
+    vendorString.erase(std::remove(vendorString.begin(), vendorString.end(), ','),
+                       vendorString.end());
+    rendererString.erase(std::remove(rendererString.begin(), rendererString.end(), ','),
+                         rendererString.end());
+    versionString.erase(std::remove(versionString.begin(), versionString.end(), ','),
+                        versionString.end());
+
+    std::ostringstream frontendRendererString;
+    frontendRendererString << "ANGLE (" << vendorString << ", " << rendererString << ", "
+                           << versionString << ")";
+    return frontendRendererString.str();
+}
+
 void Display::initializeFrontendFeatures()
 {
     // Enable on all Impls
@@ -2784,26 +2788,6 @@ void Display::initializeFrontendFeatures()
     mImplementation->initializeFrontendFeatures(&mFrontendFeatures);
 }
 
-const std::string &Display::getExtensionString() const
-{
-    return mDisplayExtensionString;
-}
-
-const std::string &Display::getVendorString() const
-{
-    return mVendorString;
-}
-
-const std::string &Display::getVersionString() const
-{
-    return mVersionString;
-}
-
-const std::string &Display::getClientAPIString() const
-{
-    return mClientAPIString;
-}
-
 std::string Display::getBackendRendererDescription() const
 {
     return mImplementation->getRendererDescription();
@@ -2834,7 +2818,7 @@ gl::Version Display::getMaxSupportedESVersion() const
     return mImplementation->getMaxSupportedESVersion();
 }
 
-EGLint Display::programCacheGetAttrib(EGLenum attrib) const
+EGLint ThreadSafeDisplay::programCacheGetAttrib(EGLenum attrib) const
 {
     switch (attrib)
     {
@@ -2850,64 +2834,63 @@ EGLint Display::programCacheGetAttrib(EGLenum attrib) const
     }
 }
 
-Error Display::programCacheQuery(EGLint index,
-                                 void *key,
-                                 EGLint *keysize,
-                                 void *binary,
-                                 EGLint *binarysize)
+Error ThreadSafeDisplay::programCacheQuery(EGLint index,
+                                           std::optional<angle::Span<uint8_t>> keyOut,
+                                           EGLint *keysize,
+                                           std::optional<angle::Span<uint8_t>> binaryOut,
+                                           EGLint *binarysize) const
 {
-    ASSERT(index >= 0 && index < static_cast<EGLint>(mMemoryProgramCache.entryCount()));
-
-    const BlobCache::Key *programHash = nullptr;
-    BlobCache::Value programBinary;
-    // TODO(jmadill): Make this thread-safe.
-    bool result =
-        mMemoryProgramCache.getAt(static_cast<size_t>(index), &programHash, &programBinary);
-    if (!result)
-    {
-        return egl::Error(EGL_BAD_ACCESS, "Program binary not accessible.");
-    }
-
+    ASSERT(index >= 0);
     ASSERT(keysize && binarysize);
 
-    if (key)
+    // Note: we check the index and size atomically under the blob cache mutex, since the cache
+    // contents can change concurrently between validation and retrieval.
+    BlobCache::Key programHash;
+    size_t programBinarySize      = 0;
+    BlobCache::GetAtResult result = mMemoryProgramCache.getAt(
+        static_cast<size_t>(index), keyOut.has_value() ? &programHash : nullptr, binaryOut,
+        &programBinarySize);
+    switch (result)
     {
-        ASSERT(*keysize == static_cast<EGLint>(angle::kProgramCacheControlKeySize));
-        ANGLE_UNSAFE_TODO(memset(key, 0, angle::kProgramCacheControlKeySize));
-        ANGLE_UNSAFE_TODO(memcpy(key, programHash->data(), BlobCache::kKeyLength));
-    }
+        case BlobCache::GetAtResult::NotFound:
+            return egl::Error(EGL_BAD_ACCESS, "Program binary not accessible.");
 
-    if (binary)
-    {
-        // Note: we check the size here instead of in the validation code, since we need to
-        // access the cache as atomically as possible. It's possible that the cache contents
-        // could change between the validation size check and the retrieval.
-        if (programBinary.size() > static_cast<size_t>(*binarysize))
+        case BlobCache::GetAtResult::BufferTooSmall:
         {
-            return egl::Error(EGL_BAD_ACCESS, "Program binary too large or changed during access.");
+            // Per EGL convention the out-parameters are left untouched on error; report the
+            // required size in the message instead.
+            std::ostringstream message;
+            message << "Program binary too large or changed during access: " << programBinarySize
+                    << " bytes required, " << binaryOut->size() << " provided.";
+            return egl::Error(EGL_BAD_ACCESS, message.str());
         }
 
-        ANGLE_UNSAFE_TODO(memcpy(binary, programBinary.data(), programBinary.size()));
+        case BlobCache::GetAtResult::Success:
+            break;
     }
 
-    *binarysize = static_cast<EGLint>(programBinary.size());
+    if (keyOut.has_value())
+    {
+        ASSERT(keyOut->size() == angle::kProgramCacheControlKeySize);
+        std::fill(keyOut->begin(), keyOut->end(), uint8_t{0});
+        keyOut->copy_prefix_from(angle::Span(programHash));
+    }
+
+    *binarysize = static_cast<EGLint>(programBinarySize);
     *keysize    = static_cast<EGLint>(angle::kProgramCacheControlKeySize);
 
     return NoError();
 }
 
-Error Display::programCachePopulate(const void *key,
-                                    EGLint keysize,
-                                    const void *binary,
-                                    EGLint binarysize)
+Error ThreadSafeDisplay::programCachePopulate(angle::Span<const uint8_t> key,
+                                              angle::Span<const uint8_t> binary)
 {
-    ASSERT(keysize == static_cast<EGLint>(angle::kProgramCacheControlKeySize));
+    ASSERT(key.size() == angle::kProgramCacheControlKeySize);
 
     BlobCache::Key programHash;
-    ANGLE_UNSAFE_TODO(memcpy(programHash.data(), key, BlobCache::kKeyLength));
+    angle::Span(programHash).copy_from(key.first(BlobCache::kKeyLength));
 
-    if (!mMemoryProgramCache.putBinary(programHash, reinterpret_cast<const uint8_t *>(binary),
-                                       static_cast<size_t>(binarysize)))
+    if (!mMemoryProgramCache.putBinary(programHash, binary))
     {
         return egl::Error(EGL_BAD_ACCESS, "Failed to copy program binary into the cache.");
     }
@@ -2915,7 +2898,7 @@ Error Display::programCachePopulate(const void *key,
     return NoError();
 }
 
-EGLint Display::programCacheResize(EGLint limit, EGLenum mode)
+EGLint ThreadSafeDisplay::programCacheResize(EGLint limit, EGLenum mode)
 {
     switch (mode)
     {
@@ -3052,18 +3035,6 @@ angle::ImageLoadContext Display::getImageLoadContext() const
     return imageLoadContext;
 }
 
-const egl::Image *Display::getImage(egl::ImageID imageID) const
-{
-    auto iter = mImageMap.find(imageID.value);
-    return iter != mImageMap.end() ? iter->second : nullptr;
-}
-
-egl::Image *Display::getImage(egl::ImageID imageID)
-{
-    auto iter = mImageMap.find(imageID.value);
-    return iter != mImageMap.end() ? iter->second : nullptr;
-}
-
 // static
 void Display::InitTLS()
 {
@@ -3087,4 +3058,35 @@ Error *Display::GetCurrentThreadErrorScratchSpace()
 {
     return &GetDisplayTLS()->errorScratchSpace;
 }
+
+#if defined(ANGLE_ENABLE_ASSERTS)
+void AssertCurrentThreadNotHoldingDisplayRefCount()
+{
+    TLSData *tls = GetDisplayTLS();
+    ASSERT(tls != nullptr);
+    ASSERT(tls->displayRefCount == 0);
+}
+
+void AssertCurrentThreadHoldingOneDisplayRefCount()
+{
+    TLSData *tls = GetDisplayTLS();
+    ASSERT(tls != nullptr);
+    ASSERT(tls->displayRefCount == 1);
+}
+
+void IncrementCurrentThreadDisplayRefCount()
+{
+    TLSData *tls = GetDisplayTLS();
+    ASSERT(tls != nullptr);
+    ++tls->displayRefCount;
+}
+
+void DecrementCurrentThreadDisplayRefCount()
+{
+    TLSData *tls = GetDisplayTLS();
+    ASSERT(tls != nullptr);
+    ASSERT(tls->displayRefCount == 1);
+    --tls->displayRefCount;
+}
+#endif
 }  // namespace egl

@@ -875,8 +875,10 @@ spirv::IdRef SPIRVBuilder::getFunctionTypeId(spirv::IdRef returnTypeId,
 
 SpirvDecorations SPIRVBuilder::getDecorations(const TType &type)
 {
-    const bool enablePrecision = !mCompileOptions.ignorePrecisionQualifiers;
     const TPrecision precision = type.getPrecision();
+    const bool isInteger       = type.getBasicType() == EbtInt || type.getBasicType() == EbtUInt;
+    const bool enablePrecision = !mCompileOptions.ignorePrecisionQualifiers &&
+                                 !(isInteger && mCompileOptions.avoidRelaxedPrecisionOnIntegers);
 
     SpirvDecorations decorations;
 
@@ -1836,6 +1838,20 @@ bool SPIRVBuilder::isCompositeConstantId(spirv::IdRef id) const
         }
     }
     return false;
+}
+
+spirv::IdRef SPIRVBuilder::extractCompositeConstantElement(spirv::IdRef id, uint32_t index) const
+{
+    for (const auto &entry : mCompositeConstants)
+    {
+        if (entry.second == id)
+        {
+            return entry.first.idList[index];
+        }
+    }
+
+    UNREACHABLE();
+    return spirv::IdRef{};
 }
 
 spirv::IdRef SPIRVBuilder::getOrDeclarePrivateConstantVar(spirv::IdRef typeId,

@@ -67,24 +67,22 @@ ANGLE_INLINE ScopedContextMutexLock TryLockCurrentContext(Thread *thread)
                               : ScopedContextMutexLock();
 }
 
-// Tries to lock "ContextMutex" of the Context with "contextID" if it is valid.
-ANGLE_INLINE ScopedContextMutexLock TryLockContext(const Display *display, gl::ContextID contextID)
+// Locks "ContextMutex" of "context" if it is not nullptr.  The entry point references the Context
+// (see ScopedContextRef), which keeps it alive until it is unlocked.
+ANGLE_INLINE ScopedContextMutexLock TryLockContext(const gl::Context *context)
 {
     ASSERT(kIsContextMutexEnabled);
-    const gl::Context *context = GetContextIfValid(display, contextID);
     return context != nullptr ? ScopedContextMutexLock(context->getContextMutex())
                               : ScopedContextMutexLock();
 }
 
 // Locks "ContextMutex" of the "context" and then tries to merge it with the "ContextMutex" of the
-// Image with "imageID" if it is valid.
+// "image" if it is valid.
 ANGLE_INLINE ScopedContextMutexLock LockAndTryMergeContextMutexes(gl::Context *context,
-                                                                  ImageID imageID)
+                                                                  const Image *image)
 {
     ASSERT(kIsContextMutexEnabled);
-    ASSERT(context->getDisplay() != nullptr);
     ScopedContextMutexLock lock(context->getContextMutex());
-    const Image *image = context->getDisplay()->getImage(imageID);
     if (image != nullptr)
     {
         ContextMutex *imageMutex = image->getContextMutex();
@@ -98,14 +96,16 @@ ANGLE_INLINE ScopedContextMutexLock LockAndTryMergeContextMutexes(gl::Context *c
 
 #if !defined(ANGLE_ENABLE_CONTEXT_MUTEX)
 #    define ANGLE_EGL_SCOPED_CONTEXT_LOCK(EP, THREAD, ...)
-#    define ANGLE_EGL_SCOPED_CONTEXT_LOCK_DPY(EP, THREAD, DPY, ...)
 #else
 #    define ANGLE_EGL_SCOPED_CONTEXT_LOCK(EP, THREAD, ...) \
         egl::ScopedContextMutexLock shareContextLock = GetContextLock_##EP(THREAD, ##__VA_ARGS__)
-#    define ANGLE_EGL_SCOPED_CONTEXT_LOCK_DPY(EP, THREAD, DPY, ...) \
-        egl::ScopedContextMutexLock shareContextLock =              \
-            GetContextLock_##EP(THREAD, DPY, ##__VA_ARGS__)
 #endif
+
+// Unlike the above, taken even if ANGLE_ENABLE_CONTEXT_MUTEX is not defined, by the entry points
+// that rely on their context lock for their own thread safety, i.e. eglMakeCurrent().  The lock is
+// of the type that GetContextLock_##EP() returns.
+#define ANGLE_EGL_SCOPED_CONTEXT_LOCK_ALWAYS(EP, THREAD, ...) \
+    auto shareContextLock = GetContextLock_##EP(THREAD, ##__VA_ARGS__)
 
 }  // namespace egl
 
@@ -146,7 +146,7 @@ ANGLE_INLINE Context *GetContext(GLeglDisplayANGLE dpy, GLeglContextANGLE ctx)
     egl::Display *dpyPacked = egl::PackParam<egl::Display *>(static_cast<EGLDisplay>(dpy));
     ASSERT(dpyPacked);
     ContextID ctxPacked = egl::PackParam<ContextID>(static_cast<EGLContext>(ctx));
-    return dpyPacked->getContext(ctxPacked);
+    return dpyPacked->getContextRef(ctxPacked).get();
 }
 
 ANGLE_INLINE Context *GetValidContext(GLeglDisplayANGLE dpy, GLeglContextANGLE ctx)
@@ -174,27 +174,27 @@ static ANGLE_INLINE void DirtyContextIfNeeded(Context *context)
 
 #if !defined(ANGLE_ENABLE_SHARE_CONTEXT_LOCK)
 #    define SCOPED_SHARE_CONTEXT_LOCK(context)
-#    define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, imageID) \
+#    define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, image) \
         egl::ScopedDisplayMutexLock displayLock(*context->getDisplay())
 #else
 #    if defined(ANGLE_FORCE_CONTEXT_CHECK_EVERY_CALL)
 #        define SCOPED_SHARE_CONTEXT_LOCK(context)          \
             egl::ScopedGlobalEGLMutexLock shareContextLock; \
             DirtyContextIfNeeded(context)
-#        define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, imageID) \
+#        define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, image) \
             SCOPED_SHARE_CONTEXT_LOCK(context)
 #    elif !defined(ANGLE_ENABLE_CONTEXT_MUTEX)
 #        define SCOPED_SHARE_CONTEXT_LOCK(context) \
             egl::ScopedOptionalGlobalMutexLock shareContextLock(context->isShared())
-#        define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, imageID) \
+#        define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, image) \
             egl::ScopedDisplayMutexLock displayLock(*context->getDisplay())
 #    else
 #        define SCOPED_SHARE_CONTEXT_LOCK(context) \
             egl::ScopedContextMutexLock shareContextLock(context->getContextMutex())
-#        define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, imageID)        \
+#        define SCOPED_EGL_IMAGE_SHARE_CONTEXT_LOCK(context, image)          \
             egl::ScopedDisplayMutexLock displayLock(*context->getDisplay()); \
             egl::ScopedContextMutexLock shareContextLock =                   \
-                egl::LockAndTryMergeContextMutexes(context, imageID)
+                egl::LockAndTryMergeContextMutexes(context, image)
 #    endif
 #endif
 

@@ -65,6 +65,7 @@ class BlitGL : angle::NonCopyable
                                                       size_t level,
                                                       const gl::Offset &destOffset,
                                                       const gl::Rectangle &sourceArea,
+                                                      GLenum internalFormat,
                                                       gl::Framebuffer *source);
 
     angle::Result blitColorBufferWithShader(const gl::Context *context,
@@ -177,6 +178,7 @@ class BlitGL : angle::NonCopyable
     angle::Result initializeResources(const gl::Context *context);
 
   private:
+    void bindScratchFramebuffer();
     angle::Result orphanScratchTextures(const gl::Context *context);
     angle::Result setScratchTextureParameter(const gl::Context *context,
                                              GLenum param,

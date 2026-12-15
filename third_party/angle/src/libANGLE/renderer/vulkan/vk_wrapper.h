@@ -394,6 +394,8 @@ class CommandBuffer : public WrappedObject<CommandBuffer, VkCommandBuffer>
     void setFragmentShadingRate(const VkExtent2D *fragmentSize,
                                 VkFragmentShadingRateCombinerOpKHR ops[2]);
     void setFrontFace(VkFrontFace frontFace);
+    void setLineRasterizationMode(VkLineRasterizationMode lineRasterizationMode);
+    void setLineStippleEnable(VkBool32 stippledLineEnable);
     void setLineWidth(float lineWidth);
     void setLogicOp(VkLogicOp logicOp);
     void setLogicOpEnable(VkBool32 logicOpEnable);
@@ -401,10 +403,10 @@ class CommandBuffer : public WrappedObject<CommandBuffer, VkCommandBuffer>
     void setPolygonMode(VkPolygonMode polygonMode);
     void setPrimitiveRestartEnable(VkBool32 primitiveRestartEnable);
     void setPrimitiveTopology(VkPrimitiveTopology primitiveTopology);
+    void setProvokingVertexMode(VkProvokingVertexModeEXT provokingVertexMode);
     void setRasterizerDiscardEnable(VkBool32 rasterizerDiscardEnable);
     void setRasterizationSamples(VkSampleCountFlagBits rasterizationSamples);
-    void setRenderingAttachmentLocations(const VkRenderingAttachmentLocationInfoKHR *info);
-    void setRenderingInputAttachmentIndicates(const VkRenderingInputAttachmentIndexInfoKHR *info);
+    void setRasterizationStream(uint32_t rasterizationStream);
     void setSampleMask(VkSampleCountFlagBits samples, const VkSampleMask *sampleMask);
     void setScissor(uint32_t firstScissor, uint32_t scissorCount, const VkRect2D *scissors);
     void setStencilCompareMask(uint32_t compareFrontMask, uint32_t compareBackMask);
@@ -416,6 +418,7 @@ class CommandBuffer : public WrappedObject<CommandBuffer, VkCommandBuffer>
     void setStencilReference(uint32_t frontReference, uint32_t backReference);
     void setStencilTestEnable(VkBool32 stencilTestEnable);
     void setStencilWriteMask(uint32_t writeFrontMask, uint32_t writeBackMask);
+    void setTessellationDomainOrigin(VkTessellationDomainOrigin domainOrigin);
     void setVertexInput(uint32_t vertexBindingDescriptionCount,
                         const VkVertexInputBindingDescription2EXT *vertexBindingDescriptions,
                         uint32_t vertexAttributeDescriptionCount,
@@ -1182,6 +1185,7 @@ ANGLE_INLINE void CommandBuffer::setColorBlendAdvanced(
     const VkColorBlendAdvancedEXT *colorBlendAdvanced)
 {
     ASSERT(valid());
+    ASSERT(attachmentCount == 1);
     VK_SECONDARY_CMD_CALL(vkCmdSetColorBlendAdvancedEXT(mHandle, firstAttachment, attachmentCount,
                                                         colorBlendAdvanced));
 }
@@ -1191,6 +1195,7 @@ ANGLE_INLINE void CommandBuffer::setColorBlendEnable(uint32_t firstAttachment,
                                                      const VkBool32 *colorBlendEnables)
 {
     ASSERT(valid());
+    ASSERT(attachmentCount == 1);
     VK_SECONDARY_CMD_CALL(
         vkCmdSetColorBlendEnableEXT(mHandle, firstAttachment, attachmentCount, colorBlendEnables));
 }
@@ -1201,6 +1206,7 @@ ANGLE_INLINE void CommandBuffer::setColorBlendEquation(
     const VkColorBlendEquationEXT *colorBlendEquations)
 {
     ASSERT(valid());
+    ASSERT(attachmentCount == 1);
     VK_SECONDARY_CMD_CALL(vkCmdSetColorBlendEquationEXT(mHandle, firstAttachment, attachmentCount,
                                                         colorBlendEquations));
 }
@@ -1210,6 +1216,7 @@ ANGLE_INLINE void CommandBuffer::setColorWriteMask(uint32_t firstAttachment,
                                                    const VkColorComponentFlags *colorWriteMasks)
 {
     ASSERT(valid());
+    ASSERT(attachmentCount == 1);
     VK_SECONDARY_CMD_CALL(
         vkCmdSetColorWriteMaskEXT(mHandle, firstAttachment, attachmentCount, colorWriteMasks));
 }
@@ -1284,6 +1291,20 @@ ANGLE_INLINE void CommandBuffer::setFrontFace(VkFrontFace frontFace)
     VK_SECONDARY_CMD_CALL(vkCmdSetFrontFaceEXT(mHandle, frontFace));
 }
 
+ANGLE_INLINE void CommandBuffer::setLineRasterizationMode(
+    VkLineRasterizationMode lineRasterizationMode)
+{
+    ASSERT(valid());
+    VK_SECONDARY_CMD_CALL(vkCmdSetLineRasterizationModeEXT(mHandle, lineRasterizationMode));
+}
+
+ANGLE_INLINE void CommandBuffer::setLineStippleEnable(VkBool32 stippledLineEnable)
+{
+    ASSERT(valid());
+    ASSERT(stippledLineEnable == VK_FALSE);
+    VK_SECONDARY_CMD_CALL(vkCmdSetLineStippleEnableEXT(mHandle, VK_FALSE));
+}
+
 ANGLE_INLINE void CommandBuffer::setLineWidth(float lineWidth)
 {
     ASSERT(valid());
@@ -1326,6 +1347,14 @@ ANGLE_INLINE void CommandBuffer::setPrimitiveTopology(VkPrimitiveTopology primit
     VK_SECONDARY_CMD_CALL(vkCmdSetPrimitiveTopologyEXT(mHandle, primitiveTopology));
 }
 
+ANGLE_INLINE void CommandBuffer::setProvokingVertexMode(
+    VkProvokingVertexModeEXT provokingVertexMode)
+{
+    ASSERT(valid());
+    ASSERT(provokingVertexMode == VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
+    VK_SECONDARY_CMD_CALL(vkCmdSetProvokingVertexModeEXT(mHandle, provokingVertexMode));
+}
+
 ANGLE_INLINE void CommandBuffer::setRasterizerDiscardEnable(VkBool32 rasterizerDiscardEnable)
 {
     ASSERT(valid());
@@ -1338,18 +1367,11 @@ ANGLE_INLINE void CommandBuffer::setRasterizationSamples(VkSampleCountFlagBits r
     VK_SECONDARY_CMD_CALL(vkCmdSetRasterizationSamplesEXT(mHandle, rasterizationSamples));
 }
 
-ANGLE_INLINE void CommandBuffer::setRenderingAttachmentLocations(
-    const VkRenderingAttachmentLocationInfoKHR *info)
+ANGLE_INLINE void CommandBuffer::setRasterizationStream(uint32_t rasterizationStream)
 {
     ASSERT(valid());
-    VK_CALL(vkCmdSetRenderingAttachmentLocationsKHR, mHandle, info);
-}
-
-ANGLE_INLINE void CommandBuffer::setRenderingInputAttachmentIndicates(
-    const VkRenderingInputAttachmentIndexInfoKHR *info)
-{
-    ASSERT(valid());
-    VK_CALL(vkCmdSetRenderingInputAttachmentIndicesKHR, mHandle, info);
+    ASSERT(rasterizationStream == 0);
+    VK_SECONDARY_CMD_CALL(vkCmdSetRasterizationStreamEXT(mHandle, rasterizationStream));
 }
 
 ANGLE_INLINE void CommandBuffer::setSampleMask(VkSampleCountFlagBits samples,
@@ -1409,6 +1431,14 @@ ANGLE_INLINE void CommandBuffer::setStencilWriteMask(uint32_t writeFrontMask,
     VK_SECONDARY_CMD_CALL(
         (vkCmdSetStencilWriteMask(mHandle, VK_STENCIL_FACE_FRONT_BIT, writeFrontMask),
          vkCmdSetStencilWriteMask(mHandle, VK_STENCIL_FACE_BACK_BIT, writeBackMask)));
+}
+
+ANGLE_INLINE void CommandBuffer::setTessellationDomainOrigin(
+    VkTessellationDomainOrigin domainOrigin)
+{
+    ASSERT(valid());
+    ASSERT(domainOrigin == VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
+    VK_SECONDARY_CMD_CALL(vkCmdSetTessellationDomainOriginEXT(mHandle, domainOrigin));
 }
 
 ANGLE_INLINE void CommandBuffer::setVertexInput(

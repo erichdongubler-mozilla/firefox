@@ -347,9 +347,10 @@ class ProgramExecutableVk : public ProgramExecutableImpl
             blockIndex, bufferBinding, mUniformBuffersWriteDescriptorDescs);
     }
 
+    template <typename CommandBufferHelperT>
     angle::Result updateShaderResourcesDescInfo(
         ContextVk *contextVk,
-        vk::CommandBufferHelperCommon *commandBufferHelper,
+        CommandBufferHelperT *commandBufferHelper,
         const FramebufferVk *framebufferVk,
         const gl::BufferVector &shaderStorageBufferBindings,
         const gl::BufferVector &atomicCounterBufferBindings,
@@ -601,7 +602,7 @@ class ProgramExecutableVk : public ProgramExecutableImpl
     //
     // With VK_EXT_graphics_pipeline_library, this cache is used for the "shaders" subset of the
     // pipeline.
-    vk::PipelineCache mPipelineCache;
+    vk::PipelineCache mProgramPipelineCache;
 
     vk::GraphicsPipelineDesc mWarmUpGraphicsPipelineDesc;
 

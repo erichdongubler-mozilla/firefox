@@ -21,6 +21,7 @@
 #include "common/WorkerThread.h"
 #include "libANGLE/Uniform.h"
 #include "libANGLE/renderer/vulkan/ShaderInterfaceVariableInfoMap.h"
+#include "libANGLE/renderer/vulkan/vk_pipeline_binary_cache.h"
 #include "libANGLE/renderer/vulkan/vk_resource.h"
 #include "libANGLE/renderer/vulkan/vk_utils.h"
 
@@ -72,6 +73,7 @@ class DynamicDescriptorPool;
 class SamplerHelper;
 enum class ImageAccess;
 class PipelineCacheAccess;
+class PipelineBinariesCache;
 class RenderPassCommandBufferHelper;
 class PackedClearValuesArray;
 class AttachmentOpsArray;
@@ -227,8 +229,8 @@ class alignas(4) RenderPassDesc final
     size_t hash() const;
 
     // Color attachments are in [0, colorAttachmentRange()), with possible gaps.
-    size_t colorAttachmentRange() const { return mColorAttachmentRange; }
-    size_t depthStencilAttachmentIndex() const { return colorAttachmentRange(); }
+    uint32_t colorAttachmentRange() const { return mColorAttachmentRange; }
+    uint32_t depthStencilAttachmentIndex() const { return colorAttachmentRange(); }
 
     bool isColorAttachmentEnabled(size_t colorIndexGL) const;
     bool hasYUVResolveAttachment() const { return mIsYUVResolve; }
@@ -294,12 +296,6 @@ class alignas(4) RenderPassDesc final
     void updateRenderToTexture(bool isRenderToTexture) { mIsRenderToTexture = isRenderToTexture; }
     bool isRenderToTexture() const { return mIsRenderToTexture; }
 
-    void setDynamicMSRTTUnresolve(bool isDynamicMSRTTUnresolve)
-    {
-        mIsDynamicMSRTTUnresolve = isDynamicMSRTTUnresolve;
-    }
-    bool isDynamicMSRTTUnresolve() const { return mIsDynamicMSRTTUnresolve; }
-
     void setFragmentShadingAttachment(bool value) { mHasFragmentShadingAttachment = value; }
     bool hasFragmentShadingAttachment() const { return mHasFragmentShadingAttachment; }
 
@@ -363,7 +359,6 @@ class alignas(4) RenderPassDesc final
     uint8_t mIsRenderToTexture : 1;
     uint8_t mUnresolveDepth : 1;
     uint8_t mUnresolveStencil : 1;
-    uint8_t mIsDynamicMSRTTUnresolve : 1;
 
     // Dithering state when using VK_EXT_legacy_dithering
     uint8_t mLegacyDitherEnabled : 1;
@@ -375,7 +370,7 @@ class alignas(4) RenderPassDesc final
     uint8_t mHasFragmentShadingAttachment : 1;
 
     // Available space for expansion.
-    uint8_t mPadding2 : 4;
+    uint8_t mPadding2 : 5;
 
     // Whether each color attachment has a corresponding resolve attachment.  Color resolve
     // attachments can be used to optimize resolve through glBlitFramebuffer() as well as support
@@ -805,7 +800,7 @@ struct GraphicsPipelineFragmentOutputVulkanStructs
 
 ANGLE_ENABLE_STRUCT_PADDING_WARNINGS
 
-using GraphicsPipelineDynamicStateList = angle::FixedVector<VkDynamicState, 28>;
+using GraphicsPipelineDynamicStateList = angle::FixedVector<VkDynamicState, 42>;
 
 enum class PipelineRobustness
 {
@@ -982,7 +977,6 @@ class GraphicsPipelineDesc final
                                         bool rasterizerDiscardEnabled);
 
     // Multisample states
-    uint32_t getRasterizationSamples() const;
     void setRasterizationSamples(uint32_t rasterizationSamples);
     void updateRasterizationSamples(GraphicsPipelineTransitionBits *transition,
                                     uint32_t rasterizationSamples);
@@ -1022,11 +1016,6 @@ class GraphicsPipelineDesc final
     void setRenderPassColorAttachmentFormat(size_t colorIndexGL, angle::FormatID formatID);
 
     // Blend states
-    void setSingleBlend(uint32_t colorIndexGL,
-                        bool enabled,
-                        VkBlendOp op,
-                        VkBlendFactor srcFactor,
-                        VkBlendFactor dstFactor);
     void updateBlendEnabled(GraphicsPipelineTransitionBits *transition,
                             gl::DrawBufferMask blendEnabledMask);
     void updateBlendFuncs(GraphicsPipelineTransitionBits *transition,
@@ -1511,17 +1500,20 @@ class PipelineCacheAccess
     PipelineCacheAccess()  = default;
     ~PipelineCacheAccess() = default;
 
-    void init(const vk::PipelineCache *pipelineCache, angle::SimpleMutex *mutex)
+    void init(const vk::PipelineCache *pipelineCache,
+              PipelineBinariesCache *pipelineBinariesCache,
+              angle::SimpleMutex *mutex)
     {
-        mPipelineCache = pipelineCache;
-        mMutex         = mutex;
+        mPipelineCache         = pipelineCache;
+        mPipelineBinariesCache = pipelineBinariesCache;
+        mMutex                 = mutex;
     }
 
     VkResult createGraphicsPipeline(vk::ErrorContext *context,
-                                    const VkGraphicsPipelineCreateInfo &createInfo,
+                                    VkGraphicsPipelineCreateInfo *createInfo,
                                     vk::Pipeline *pipelineOut);
     VkResult createComputePipeline(vk::ErrorContext *context,
-                                   const VkComputePipelineCreateInfo &createInfo,
+                                   VkComputePipelineCreateInfo *createInfo,
                                    vk::Pipeline *pipelineOut);
 
     VkResult getCacheData(vk::ErrorContext *context, size_t *cacheSize, void *cacheData);
@@ -1533,7 +1525,8 @@ class PipelineCacheAccess
   private:
     std::unique_lock<angle::SimpleMutex> getLock();
 
-    const vk::PipelineCache *mPipelineCache = nullptr;
+    const vk::PipelineCache *mPipelineCache       = nullptr;
+    PipelineBinariesCache *mPipelineBinariesCache = nullptr;
     angle::SimpleMutex *mMutex;
 };
 
@@ -2051,8 +2044,9 @@ class DescriptorSetDescBuilder final
                                 VkDeviceSize maxBoundBufferRange,
                                 const BufferHelper &emptyBuffer,
                                 const WriteDescriptorDescs &writeDescriptorDescs);
-    void updateOneStorageBuffer(Context *context,
-                                CommandBufferHelperCommon *commandBufferHelper,
+    template <typename CommandBufferHelperT>
+    void updateOneStorageBuffer(ContextVk *contextVk,
+                                CommandBufferHelperT *commandBufferHelper,
                                 const size_t blockIndex,
                                 const gl::InterfaceBlock &block,
                                 const gl::OffsetBindingPointer<gl::Buffer> &bufferBinding,
@@ -2069,8 +2063,9 @@ class DescriptorSetDescBuilder final
                                VkDescriptorType descriptorType,
                                VkDeviceSize maxBoundBufferRange,
                                const BufferHelper &emptyBuffer);
-    void updateStorageBuffers(Context *context,
-                              CommandBufferHelperCommon *commandBufferHelper,
+    template <typename CommandBufferHelperT>
+    void updateStorageBuffers(ContextVk *contextVk,
+                              CommandBufferHelperT *commandBufferHelper,
                               const gl::ProgramExecutable &executable,
                               const gl::BufferVector &buffers,
                               const std::vector<gl::InterfaceBlock> &blocks,
@@ -2201,6 +2196,8 @@ class FramebufferDesc
     uint32_t getLayerCount() const { return mLayerCount; }
     void setColorFramebufferFetchMode(bool hasColorFramebufferFetch);
     bool hasColorFramebufferFetch() const { return mHasColorFramebufferFetch; }
+    void setLegacyDitherEnabled(bool isLegacyDitherEnabled);
+    bool isLegacyDitherEnabled() const { return mIsLegacyDitherEnabled; }
 
     bool isMultiview() const { return mIsMultiview; }
 
@@ -2243,8 +2240,9 @@ class FramebufferDesc
 
     // Whether this is a multisampled-render-to-single-sampled framebuffer.  Only used when using
     // VK_EXT_multisampled_render_to_single_sampled.  Only one bit is used and the rest is padding.
-    uint16_t mIsRenderToTexture : 14 - kMaxFramebufferNonResolveAttachments;
+    uint16_t mIsRenderToTexture : 13 - kMaxFramebufferNonResolveAttachments;
 
+    uint16_t mIsLegacyDitherEnabled : 1;
     uint16_t mIsMultiview : 1;
     // Used by SharedFramebufferCacheKey to indicate if this cache key is valid or not.
     uint16_t mIsValid : 1;
@@ -2928,8 +2926,14 @@ class DescriptorSetCache final : angle::NonCopyable
 
     void clear() { mPayload.clear(); }
 
+    bool hasCachedDescriptorSet(const vk::DescriptorSetDesc &desc) const
+    {
+        return mPayload.find(desc) != mPayload.end();
+    }
+
     bool getDescriptorSet(const vk::DescriptorSetDesc &desc, T *descriptorSetOut) const
     {
+        ASSERT(descriptorSetOut);
         auto iter = mPayload.find(desc);
         if (iter != mPayload.end())
         {
@@ -2956,16 +2960,7 @@ class DescriptorSetCache final : angle::NonCopyable
         return false;
     }
 
-    bool eraseDescriptorSet(const vk::DescriptorSetDesc &desc)
-    {
-        auto iter = mPayload.find(desc);
-        if (iter != mPayload.end())
-        {
-            mPayload.erase(iter);
-            return true;
-        }
-        return false;
-    }
+    bool eraseDescriptorSet(const vk::DescriptorSetDesc &desc) { return mPayload.erase(desc) != 0; }
 
     size_t getTotalCacheSize() const { return mPayload.size(); }
 
