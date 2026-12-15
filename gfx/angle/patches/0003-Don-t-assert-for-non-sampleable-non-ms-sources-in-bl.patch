@@ -24,7 +24,7 @@ index 0565a594f..ebad18ad2 100644
 +        drawRenderTarget->getSamples() == readRenderTarget->getSamples() &&
 +        readRenderTarget11->getFormatSet().formatID ==
 +            drawRenderTarget11->getFormatSet().formatID &&
-+        !stretchRequired && !outOfBounds && !reversalRequired && !partialDSBlit &&
++        !packedYUV && !stretchRequired && !outOfBounds && !reversalRequired && !partialDSBlit &&
 +        !colorMaskingNeeded && (!(depthBlit || stencilBlit) || wholeBufferCopy);
 +
      TextureHelper11 readTexture;
@@ -75,7 +75,7 @@ index 0565a594f..ebad18ad2 100644
 -    if (drawRenderTarget->getSamples() == readRenderTarget->getSamples() &&
 -        readRenderTarget11->getFormatSet().formatID ==
 -            drawRenderTarget11->getFormatSet().formatID &&
--        !stretchRequired && !outOfBounds && !reversalRequired && !partialDSBlit &&
+-        !packedYUV && !stretchRequired && !outOfBounds && !reversalRequired && !partialDSBlit &&
 -        !colorMaskingNeeded && (!(depthBlit || stencilBlit) || wholeBufferCopy))
 +    if (canCopySubresource)
      {

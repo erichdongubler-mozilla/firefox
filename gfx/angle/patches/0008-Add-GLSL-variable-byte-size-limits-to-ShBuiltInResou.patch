@@ -57,8 +57,8 @@ index 445274ec4..ebbdccfe8 100644
 -constexpr size_t kWebGLMaxPrivateVariableSizeInBytes = static_cast<size_t>(64) * 1024;
 -constexpr size_t kWebGLMaxTotalPrivateVariableSizeInBytes = static_cast<size_t>(16) * 1024 * 1024;
 -
- // The 1024 character identifier limit, `-2` for the `_u`
- constexpr size_t kMaxAvailableIdentifierLength = 1022;
+ // Limit the total number of declared variables and expanded struct/interface-block fields in a
+ // shader for limitShaderVariableFieldsAtCompileTime.  PowerVR GLES drivers use 16-bit integers to
  
 @@ -2154,7 +2145,7 @@ bool TParseContext::checkVariableSize(const TSourceLoc &line,
          mValidatedVariableTypeSizes[*type] = variableSize;
